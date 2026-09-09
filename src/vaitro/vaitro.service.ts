@@ -18,7 +18,11 @@ export class VaitroService {
   }
 
   // ----- TẠO VAI TRÒ ----- //
-  async createRole(body: any) {
+  async createRole(body: {
+    name: string;
+    dienGiai?: string;
+    phanQuyen?: string[];
+  }) {
     const checkRole = await this.prisma.vaiTro.findFirst({
       where: {
         name: body.name,
@@ -26,63 +30,206 @@ export class VaitroService {
     });
 
     if (checkRole) {
-      throw new HttpException(
-        {
-          status: HttpStatus.BAD_REQUEST,
-          message: 'Vai trò này đã tồn tại',
-        },
-        HttpStatus.BAD_REQUEST,
-      );
+      throw new BadRequestException('Vai trò này đã tồn tại');
     }
 
-    const data = await this.prisma.vaiTro.create({
-      data: {
-        name: body.name,
-        dienGiai: body.dienGiai,
-        status: true,
-        createDate: new Date(),
-      },
-    });
+    const permissionCodes = [
+      ...new Set(
+        (body.phanQuyen ?? [])
+          .map((code) => String(code).trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    ];
 
-    return { message: 'Thành công', data, date: new Date() };
+    return this.prisma.$transaction(async (tx) => {
+      // Kiểm tra danh sách quyền trước khi tạo vai trò
+      const permissions =
+        permissionCodes.length > 0
+          ? await tx.phanQuyen.findMany({
+              where: {
+                code: {
+                  in: permissionCodes,
+                },
+                status: true,
+              },
+              select: {
+                id: true,
+                code: true,
+              },
+            })
+          : [];
+
+      const foundCodes = new Set(
+        permissions
+          .map((permission) => permission.code?.trim().toUpperCase())
+          .filter(Boolean),
+      );
+
+      const invalidCodes = permissionCodes.filter(
+        (code) => !foundCodes.has(code),
+      );
+
+      if (invalidCodes.length > 0) {
+        throw new BadRequestException(
+          `Quyền không tồn tại hoặc đã ngừng sử dụng: ${invalidCodes.join(', ')}`,
+        );
+      }
+      const name = typeof body.name === 'string' ? body.name.trim() : null;
+      // Tạo vai trò
+      const role = await tx.vaiTro.create({
+        data: {
+          name,
+          dienGiai: String(body.dienGiai ?? '').trim(),
+          status: true,
+          createDate: new Date(),
+        },
+      });
+
+      // Gán quyền cho vai trò vừa tạo
+      if (permissions.length > 0) {
+        await tx.vaiTro_phanQuyen.createMany({
+          data: permissions.map((permission) => ({
+            vaiTroId: role.id,
+            phanQuyenId: permission.id,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      return {
+        message: 'Tạo vai trò và phân quyền thành công',
+        data: {
+          ...role,
+          phanQuyen: permissionCodes,
+        },
+        date: new Date(),
+      };
+    });
   }
 
   // ----- SỬA THÔNG TIN VAI TRÒ ----- //
   async editRole(body: any) {
-    const checkRole = await this.prisma.vaiTro.findFirst({
-      where: {
-        id: body.id,
-      },
-    });
+    const vaiTroId = Number(body.id);
+    const name = String(body.name ?? '').trim();
 
-    if (!checkRole) {
-      throw new HttpException(
-        {
-          status: HttpStatus.BAD_REQUEST,
-          message: 'Vai trò này đã tồn tại',
-        },
-        HttpStatus.BAD_REQUEST,
-      );
+    if (!vaiTroId) {
+      throw new BadRequestException('Vai trò không hợp lệ');
     }
 
-    const data = await this.prisma.vaiTro.update({
-      where: {
-        id: body.id,
-      },
-      data: {
-        name: body.name,
-        dienGiai: body.dienGiai,
-        modifiedDate: new Date(),
-        status: body.status,
-      },
-    });
+    if (!name) {
+      throw new BadRequestException('Vui lòng nhập tên vai trò');
+    }
 
-    return { message: 'Thành công', data, date: new Date() };
+    const rawPermissionCodes: string[] = Array.isArray(body.phanQuyen)
+      ? body.phanQuyen.map((code) => String(code))
+      : [];
+
+    const permissionCodes: string[] = [
+      ...new Set<string>(
+        rawPermissionCodes
+          .map((code) => code.trim().toUpperCase())
+          .filter((code) => code.length > 0),
+      ),
+    ];
+
+    return this.prisma.$transaction(async (tx) => {
+      const roleExists = await tx.vaiTro.findUnique({
+        where: {
+          id: vaiTroId,
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (!roleExists) {
+        throw new NotFoundException('Vai trò không tồn tại');
+      }
+
+      // Kiểm tra các quyền gửi lên
+      const permissions =
+        permissionCodes.length > 0
+          ? await tx.phanQuyen.findMany({
+              where: {
+                code: {
+                  in: permissionCodes,
+                },
+                status: true,
+              },
+              select: {
+                id: true,
+                code: true,
+              },
+            })
+          : [];
+
+      const foundCodes = new Set<string>(
+        permissions.map((permission) =>
+          String(permission.code ?? '')
+            .trim()
+            .toUpperCase(),
+        ),
+      );
+
+      const invalidCodes = permissionCodes.filter(
+        (code) => !foundCodes.has(code),
+      );
+
+      if (invalidCodes.length > 0) {
+        throw new BadRequestException(
+          `Quyền không tồn tại hoặc đã ngừng sử dụng: ${invalidCodes.join(', ')}`,
+        );
+      }
+
+      // Cập nhật thông tin vai trò
+      const role = await tx.vaiTro.update({
+        where: {
+          id: vaiTroId,
+        },
+        data: {
+          name,
+          dienGiai:
+            typeof body.dienGiai === 'string'
+              ? body.dienGiai.trim()
+              : undefined,
+          modifiedDate: new Date(),
+          ...(typeof body.status === 'boolean' ? { status: body.status } : {}),
+        },
+      });
+
+      // Xóa toàn bộ phân quyền cũ
+      await tx.vaiTro_phanQuyen.deleteMany({
+        where: {
+          vaiTroId,
+        },
+      });
+
+      // Gán lại những quyền đang được chọn
+      if (permissions.length > 0) {
+        await tx.vaiTro_phanQuyen.createMany({
+          data: permissions.map((permission) => ({
+            vaiTroId,
+            phanQuyenId: permission.id,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      return {
+        message: 'Cập nhật vai trò và phân quyền thành công',
+        data: {
+          ...role,
+          phanQuyen: permissionCodes,
+        },
+        date: new Date(),
+      };
+    });
   }
 
   // ----- GÁN DANH SÁCH QUYỀN CHO VAI TRÒ----- //
   async vaiTroPhanQuyen(body: { vaiTroId: number; phanQuyen: string[] }) {
-    const vaiTroId = Number(body.vaiTroId);
+    const vaiTroId = body.vaiTroId;
+    console.log(vaiTroId);
 
     if (!vaiTroId) {
       throw new BadRequestException('Vai trò không hợp lệ');

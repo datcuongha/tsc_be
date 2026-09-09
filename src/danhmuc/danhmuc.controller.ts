@@ -100,6 +100,7 @@ export class DanhmucController {
     return this.danhmucService.importDinhMuc(file, fullName);
   }
 
+  // ----- DOWNLOAD FILE ĐỊNH MỨC ----- //
   @Get('downloadDinhMuc')
   async downloadDinhMuc(
     @Res({ passthrough: true })
