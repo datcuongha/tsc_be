@@ -17,10 +17,13 @@ export class DatHangController {
 
   // ----- LẤY TÁT CẢ ĐƠN ĐẶT HÀNG ----- //
   @Get('getAllDatHang')
-  getAllDatHang(@Req() req: any) {
-    const currentUser = req.user.userId;
-    return this.datHangService.getAllDatHang(currentUser);
+  getAllDatHang() {
+    return this.datHangService.getAllDatHang();
   }
+  // getAllDatHang(@Req() req: any) {
+  //   const currentUser = req.user.userId;
+  //   return this.datHangService.getAllDatHang(currentUser);
+  // }
 
   // ----- CẬP NHẬP THÔNG TIN ĐƠN ĐỀ XUẤT ----- //
   @Post('editDonDeXuat')
