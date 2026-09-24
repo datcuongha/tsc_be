@@ -34,7 +34,7 @@ export class DatHangService {
             },
           },
         },
-        // xntDetail: true,
+        xntDetail: true,
       },
       orderBy: {
         id: 'desc',
