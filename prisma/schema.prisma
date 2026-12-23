@@ -7,194 +7,6 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model invoiceIt {
-  soHd             Int
-  kyHieuHd         String             @db.VarChar(20)
-  ngayHd           String             @db.VarChar(50)
-  loaiHinh         String             @db.VarChar(20)
-  noiDung          String             @db.Text
-  tienThue         Int
-  tongTien         Int
-  createDate       DateTime?          @db.Timestamp(0)
-  userId           Int?
-  ptThanhToan      String             @db.VarChar(50)
-  mst              String?            @db.VarChar(20)
-  tenNcc           String?            @db.VarChar(255)
-  diaChi           String?            @db.VarChar(255)
-  soDt             Int?
-  email            String?            @db.VarChar(255)
-  stk              String?            @db.VarChar(50)
-  nganHang         String?            @db.VarChar(255)
-  webSite          String?            @db.VarChar(255)
-  soTienBangChu    String?            @db.VarChar(255)
-  tyGia            Int?
-  caNhan           String?            @db.VarChar(255)
-  file             String?            @db.VarChar(255)
-  id               Int                @id @default(autoincrement())
-  modifiedDate     DateTime?          @db.Timestamp(0)
-  status           Boolean?
-  users            users?             @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "invoiceIt_ibfk_1")
-  invoiceItDetails invoiceItDetails[]
-
-  @@unique([soHd, kyHieuHd])
-  @@index([userId], map: "userId")
-}
-
-model invoiceItDetails {
-  id                Int       @id @default(autoincrement())
-  danhSachHang      String    @db.VarChar(255)
-  dvt               String    @db.VarChar(20)
-  sl                Int
-  donGia            Int
-  thanhTienTruocVat Int
-  loaiThue          String    @db.VarChar(5)
-  tienThueDongHang  Int
-  thanhTien         Int
-  tongTien          Int
-  userId            Int?
-  createDate        DateTime? @db.Date
-  invoiceItId       Int
-  modifiedDate      DateTime? @db.Timestamp(0)
-  status            Boolean?
-  users             users?    @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "invoiceItDetails_ibfk_2")
-  invoiceIt         invoiceIt @relation(fields: [invoiceItId], references: [id], onDelete: Cascade)
-
-  @@index([userId], map: "userId")
-  @@index([invoiceItId])
-}
-
-model users {
-  userId            Int                 @id @default(autoincrement())
-  userName          String?             @unique @db.VarChar(100)
-  fullName          String?             @db.VarChar(255)
-  pass              String?             @db.VarChar(255)
-  email             String?             @db.VarChar(100)
-  address           String?             @db.VarChar(255)
-  brithday          DateTime?           @db.Timestamp(0)
-  phone             String?             @db.VarChar(20)
-  status            Boolean?
-  logo              String?             @db.VarChar(255)
-  refreshToken      String?             @db.VarChar(255)
-  vaiTroId          Int?
-  boPhanId          Int?
-  createDate        DateTime?           @db.Timestamp(0)
-  modifiedDate      DateTime?           @db.Timestamp(0)
-  authType          String?             @default("local") @db.VarChar(50)
-  managerId         Int?
-  dataSoHoa         dataSoHoa[]
-  dmLoaiVb          dmLoaiVb[]
-  dmMaPhi           dmMaPhi[]
-  invoiceIt         invoiceIt[]
-  invoiceItDetails  invoiceItDetails[]
-  phieuDatHang      phieuDatHang[]
-  phieuDatHangDuyet phieuDatHangDuyet[]
-  phieuDatHangTong  phieuDatHangTong[]
-  powerBi           powerBi[]
-  users             users?              @relation("usersTousers", fields: [managerId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "fk_users_manager")
-  other_users       users[]             @relation("usersTousers")
-  vaiTro            vaiTro?             @relation(fields: [vaiTroId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_ibfk_1")
-  boPhan            boPhan?             @relation(fields: [boPhanId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_ibfk_2")
-
-  @@index([boPhanId], map: "boPhanId")
-  @@index([vaiTroId], map: "vaiTroId")
-  @@index([managerId], map: "fk_users_manager")
-}
-
-model powerBi {
-  id           Int       @id @default(autoincrement())
-  title        String?   @db.VarChar(255)
-  link         String?   @db.VarChar(255)
-  userId       Int?
-  createDate   DateTime? @db.Timestamp(0)
-  status       Boolean?
-  modifiedDate DateTime? @db.Timestamp(0)
-  location     String?   @db.VarChar(255)
-  users        users?    @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "powerBi_ibfk_1")
-
-  @@index([userId], map: "userId")
-}
-
-model boPhan {
-  id           Int         @id @default(autoincrement())
-  maBp         String?     @unique(map: "boPhan_maBp") @db.VarChar(50)
-  name         String?     @db.VarChar(50)
-  status       Boolean?
-  createDate   DateTime?   @db.Timestamp(0)
-  modifiedDate DateTime?   @db.Timestamp(0)
-  dataSoHoa    dataSoHoa[]
-  users        users[]
-  vaiTro       vaiTro[]
-}
-
-model phanQuyen {
-  id               Int                @id @default(autoincrement())
-  name             String?            @db.VarChar(100)
-  code             String?            @unique(map: "code") @db.VarChar(100)
-  module           String?            @db.VarChar(100)
-  status           Boolean?
-  createDate       DateTime?          @db.Timestamp(0)
-  modifiedDate     DateTime?          @db.Timestamp(0)
-  vaiTro_phanQuyen vaiTro_phanQuyen[]
-}
-
-model vaiTro {
-  id               Int                @id @default(autoincrement())
-  name             String?            @db.VarChar(50)
-  dienGiai         String?            @db.VarChar(50)
-  status           Boolean?
-  createDate       DateTime?          @db.Timestamp(0)
-  modifiedDate     DateTime?          @db.Timestamp(0)
-  boPhanId         Int?
-  users            users[]
-  boPhan           boPhan?            @relation(fields: [boPhanId], references: [id], onDelete: Cascade, map: "vaiTro_ibfk_1")
-  vaiTro_phanQuyen vaiTro_phanQuyen[]
-
-  @@index([boPhanId], map: "boPhanId")
-}
-
-model vaiTro_phanQuyen {
-  vaiTroId    Int
-  phanQuyenId Int
-  vaiTro      vaiTro    @relation(fields: [vaiTroId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "vaiTro_phanQuyen_ibfk_1")
-  phanQuyen   phanQuyen @relation(fields: [phanQuyenId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "vaiTro_phanQuyen_ibfk_2")
-
-  @@id([vaiTroId, phanQuyenId])
-  @@index([phanQuyenId], map: "phanQuyenId")
-}
-
-model history {
-  id          Int       @id @default(autoincrement())
-  userEdit    String?   @db.VarChar(100)
-  module      String?   @db.VarChar(50)
-  action      String?   @db.VarChar(50)
-  recordId    String?   @db.VarChar(100)
-  description String?   @db.Text
-  oldData     Json?
-  newData     Json?
-  createDate  DateTime? @default(now()) @db.Timestamp(0)
-
-  @@index([createDate], map: "idx_created_at")
-  @@index([module], map: "idx_module")
-  @@index([userEdit], map: "idx_user")
-}
-
-model dmncc {
-  id           Int        @id @default(autoincrement())
-  maNcc        String?    @unique(map: "maNcc") @db.VarChar(20)
-  tenNcc       String?    @db.VarChar(150)
-  email        String?    @db.VarChar(150)
-  phone        String?    @db.VarChar(12)
-  diaChi       String?    @db.VarChar(255)
-  mst          String?    @db.VarChar(20)
-  congTy       String?    @db.VarChar(150)
-  noteHd       String?    @db.VarChar(150)
-  vat          String?    @db.VarChar(10)
-  status       Boolean?
-  createDate   DateTime?  @db.Timestamp(0)
-  modifiedDate DateTime?  @db.Timestamp(0)
-  dmhhFast     dmhhFast[]
-}
-
 model attributes {
   id             Int       @id @default(autoincrement())
   kiotProductId  Int?
@@ -203,6 +15,174 @@ model attributes {
   dmhhKiot       dmhhKiot? @relation(fields: [kiotProductId], references: [kiotProductId], onDelete: Cascade, map: "attributes_ibfk_1")
 
   @@unique([kiotProductId, attributeName], map: "kiotProductId_attributeName")
+}
+
+model boPhan {
+  id                           Int          @id @default(autoincrement())
+  maBp                         String?      @unique(map: "boPhan_maBp") @db.VarChar(50)
+  name                         String?      @db.VarChar(50)
+  status                       Boolean?
+  createDate                   DateTime?    @db.Timestamp(0)
+  modifiedDate                 DateTime?    @db.Timestamp(0)
+  quanLyBp                     Int?
+  thuMuc                       String?      @db.VarChar(100)
+  users_boPhan_quanLyBpTousers users?       @relation("boPhan_quanLyBpTousers", fields: [quanLyBp], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "boPhan_ibfk_1")
+  dataSoHoa                    dataSoHoa[]
+  khoiBpUser                   khoiBpUser[]
+  users                        users[]
+  vaiTro                       vaiTro[]
+
+  @@index([quanLyBp], map: "quanLyBp")
+}
+
+model dataSoHoa {
+  id                                               Int            @id @default(autoincrement())
+  soVb                                             String?        @unique(map: "soVb") @db.VarChar(100)
+  noiDung                                          String?        @db.VarChar(255)
+  ngayVb                                           DateTime?      @db.DateTime(0)
+  ngayKy                                           DateTime?      @db.DateTime(0)
+  boPhanId                                         Int?
+  parentId                                         Int?
+  status                                           Boolean?
+  createDate                                       DateTime?      @db.Timestamp(0)
+  modifiedDate                                     DateTime?      @db.Timestamp(0)
+  userId                                           Int?
+  dmLoaiVbId                                       Int?
+  maPhi                                            Int?
+  file                                             String?        @db.VarChar(255)
+  maBaoMat                                         String?        @db.VarChar(100)
+  dataSoHoa                                        dataSoHoa?     @relation("dataSoHoaTodataSoHoa", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "FK_DATA_SOHOA_PARENT")
+  other_dataSoHoa                                  dataSoHoa[]    @relation("dataSoHoaTodataSoHoa")
+  users                                            users?         @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_1")
+  boPhan                                           boPhan?        @relation(fields: [boPhanId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_2")
+  dmLoaiVb                                         dmLoaiVb?      @relation(fields: [dmLoaiVbId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_3")
+  dmMaPhi                                          dmMaPhi?       @relation(fields: [maPhi], references: [maPhi], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_4")
+  soHoaDinhKem_soHoaDinhKem_dataSoHoaIdTodataSoHoa soHoaDinhKem[] @relation("soHoaDinhKem_dataSoHoaIdTodataSoHoa")
+  soHoaDinhKem                                     soHoaDinhKem[]
+  soHoaFile                                        soHoaFile[]
+
+  @@index([parentId], map: "FK_DATA_SOHOA_PARENT")
+  @@index([boPhanId], map: "boPhanId")
+  @@index([dmLoaiVbId], map: "dmLoaiVbId")
+  @@index([maPhi], map: "maPhi")
+  @@index([userId], map: "userId")
+}
+
+model detailPhieuDatHang {
+  id            Int           @id @default(autoincrement())
+  maPhieuId     Int?
+  maHang        String?       @db.VarChar(15)
+  tenSp         String?       @db.VarChar(255)
+  dvt           String?       @db.VarChar(10)
+  donGia        Decimal?      @db.Decimal(18, 4)
+  giamGia       Decimal?      @db.Decimal(18, 4)
+  thueSuat      String?       @db.VarChar(10)
+  soLuong       Int?
+  giaBan        Int?
+  kySoLieu      String?       @db.VarChar(255)
+  ghiChuHangHoa String?       @db.VarChar(255)
+  canhBao       String?       @db.VarChar(255)
+  slCoTheDat    String?       @db.VarChar(255)
+  tonCuoi       Int?
+  slKhoDat      Int?
+  slTonToiUu    Int?
+  slBanCuoi     Int?
+  slNhapNccCuoi Int?
+  ngayKhoDat    DateTime?     @db.Timestamp(0)
+  phieuDatHang  phieuDatHang? @relation(fields: [maPhieuId], references: [id], onDelete: Cascade, map: "detailPhieuDatHang_ibfk_1")
+
+  @@index([maPhieuId], map: "maPhieuId")
+}
+
+model detailPhieuDeXuat {
+  id             Int           @id @default(autoincrement())
+  maPhieuId      Int?
+  chiNhanh       String?       @db.VarChar(20)
+  maHang         String?       @db.VarChar(255)
+  tenNhaCungCap  String?       @db.VarChar(255)
+  tenHang        String?       @db.VarChar(255)
+  nhapChuyen     Int?
+  xuatBan        Int?
+  tonCuoi        Int?
+  slKhoDat       Int?
+  giaVon         Int?
+  giaBan         Int?
+  maPhieuDatHang String?       @db.VarChar(255)
+  ghiChu         String?       @db.VarChar(255)
+  thuMuaNhap     Int?
+  ngayKhoDat     DateTime?     @db.Timestamp(0)
+  nhapNcc        Int?
+  phieuDatHang   phieuDatHang? @relation(fields: [maPhieuId], references: [id], onDelete: Cascade, map: "detailPhieuDeXuat_ibfk_1")
+
+  @@index([maPhieuId], map: "maPhieuId")
+}
+
+model dmChiNhanh {
+  id           Int       @id @default(autoincrement())
+  tenKho       String?   @db.VarChar(100)
+  createDate   DateTime? @db.Timestamp(0)
+  modifiedDate DateTime? @db.Timestamp(0)
+  status       Boolean?
+}
+
+model dmLoaiVb {
+  id           Int         @id @default(autoincrement())
+  userId       Int?
+  maLoaiVb     String?     @unique(map: "maLoaiVb") @db.VarChar(50)
+  name         String?     @db.VarChar(100)
+  status       Boolean?
+  createDate   DateTime?   @db.Timestamp(0)
+  modifiedDate DateTime?   @db.Timestamp(0)
+  dataSoHoa    dataSoHoa[]
+  users        users?      @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dmLoaiVb_ibfk_1")
+
+  @@index([userId], map: "userId")
+}
+
+model dmMaPhi {
+  id            Int             @id @default(autoincrement())
+  userId        Int?
+  maPhi         Int?            @unique(map: "maPhi")
+  name          String?         @db.VarChar(255)
+  noiDung       String?         @db.VarChar(255)
+  status        Boolean?
+  createDate    DateTime?       @db.Timestamp(0)
+  modifiedDate  DateTime?       @db.Timestamp(0)
+  dataSoHoa     dataSoHoa[]
+  users         users?          @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dmMaPhi_ibfk_1")
+  dmMaPhiDetail dmMaPhiDetail[]
+
+  @@index([userId], map: "userId")
+}
+
+model dmMaPhiDetail {
+  id       Int      @id @default(autoincrement())
+  maPhi    Int?
+  doiTuong String?  @db.VarChar(255)
+  dmMaPhi  dmMaPhi? @relation(fields: [maPhi], references: [maPhi], onDelete: Cascade, map: "dmMaPhiDetail_ibfk_1")
+
+  @@index([maPhi], map: "maPhi")
+}
+
+model dmhhFast {
+  id            Int       @id @default(autoincrement())
+  maNcc         String?   @db.VarChar(20)
+  maHang        String?   @unique(map: "maHang") @db.VarChar(50)
+  kiotProductId Int?
+  barcode       String?   @db.VarChar(20)
+  tenHang       String?   @db.VarChar(255)
+  giaMua        Int?
+  vat           String?   @db.VarChar(10)
+  giaBan        Int?
+  dvt           String?   @db.VarChar(50)
+  status        Boolean?
+  createDate    DateTime? @db.Timestamp(0)
+  modifiedDate  DateTime? @db.Timestamp(0)
+  dmncc         dmncc?    @relation(fields: [maNcc], references: [maNcc], onDelete: Cascade, map: "dmhhFast_ibfk_1")
+  dmhhKiot      dmhhKiot? @relation(fields: [kiotProductId], references: [kiotProductId], onDelete: Cascade, map: "dmhhFast_ibfk_2")
+
+  @@index([kiotProductId], map: "kiotProductId")
+  @@index([maNcc], map: "maNcc")
 }
 
 model dmhhKiot {
@@ -255,6 +235,23 @@ model dmhhKiotTax {
   @@unique([kiotProductId, taxId], map: "kiotProductId_taxId")
 }
 
+model dmncc {
+  id           Int        @id @default(autoincrement())
+  maNcc        String?    @unique(map: "maNcc") @db.VarChar(20)
+  tenNcc       String?    @db.VarChar(150)
+  email        String?    @db.VarChar(150)
+  phone        String?    @db.VarChar(12)
+  diaChi       String?    @db.VarChar(255)
+  mst          String?    @db.VarChar(20)
+  congTy       String?    @db.VarChar(150)
+  noteHd       String?    @db.VarChar(150)
+  vat          String?    @db.VarChar(10)
+  status       Boolean?
+  createDate   DateTime?  @db.Timestamp(0)
+  modifiedDate DateTime?  @db.Timestamp(0)
+  dmhhFast     dmhhFast[]
+}
+
 model dnhhKiotPurchaseTax {
   id            Int       @id @default(autoincrement())
   kiotProductId Int?      @unique(map: "kiotProductId")
@@ -262,6 +259,30 @@ model dnhhKiotPurchaseTax {
   value         Decimal?  @db.Decimal(18, 4)
   name          String?   @db.VarChar(20)
   dmhhKiot      dmhhKiot? @relation(fields: [kiotProductId], references: [kiotProductId], onDelete: Cascade, map: "dnhhKiotPurchaseTax_ibfk_1")
+}
+
+model fileTemp {
+  id           Int       @id @default(autoincrement())
+  fileName     String?   @db.VarChar(255)
+  file         Bytes
+  createDate   DateTime? @db.Timestamp(0)
+  modifiedDate DateTime? @db.Timestamp(0)
+}
+
+model history {
+  id          Int       @id @default(autoincrement())
+  userEdit    String?   @db.VarChar(100)
+  module      String?   @db.VarChar(50)
+  action      String?   @db.VarChar(50)
+  recordId    String?   @db.VarChar(100)
+  description String?   @db.Text
+  oldData     Json?
+  newData     Json?
+  createDate  DateTime? @default(now()) @db.Timestamp(0)
+
+  @@index([createDate], map: "idx_created_at")
+  @@index([module], map: "idx_module")
+  @@index([userEdit], map: "idx_user")
 }
 
 model inventoriesKiot {
@@ -284,147 +305,97 @@ model inventoriesKiot {
   @@unique([kiotProductId, branchId], map: "inventoriesKiot")
 }
 
-model dmhhFast {
-  id            Int       @id @default(autoincrement())
-  maNcc         String?   @db.VarChar(20)
-  maHang        String?   @unique(map: "maHang") @db.VarChar(50)
-  kiotProductId Int?
-  barcode       String?   @db.VarChar(20)
-  tenHang       String?   @db.VarChar(255)
-  giaMua        Int?
-  vat           String?   @db.VarChar(10)
-  giaBan        Int?
-  dvt           String?   @db.VarChar(50)
-  status        Boolean?
-  createDate    DateTime? @db.Timestamp(0)
-  modifiedDate  DateTime? @db.Timestamp(0)
-  dmncc         dmncc?    @relation(fields: [maNcc], references: [maNcc], onDelete: Cascade, map: "dmhhFast_ibfk_1")
-  dmhhKiot      dmhhKiot? @relation(fields: [kiotProductId], references: [kiotProductId], onDelete: Cascade, map: "dmhhFast_ibfk_2")
+model invoiceIt {
+  soHd             Int
+  kyHieuHd         String             @db.VarChar(20)
+  ngayHd           String             @db.VarChar(50)
+  loaiHinh         String             @db.VarChar(20)
+  noiDung          String             @db.Text
+  tienThue         Int
+  tongTien         Int
+  createDate       DateTime?          @db.Timestamp(0)
+  userId           Int?
+  ptThanhToan      String             @db.VarChar(50)
+  mst              String?            @db.VarChar(20)
+  tenNcc           String?            @db.VarChar(255)
+  diaChi           String?            @db.VarChar(255)
+  soDt             Int?
+  email            String?            @db.VarChar(255)
+  stk              String?            @db.VarChar(50)
+  nganHang         String?            @db.VarChar(255)
+  webSite          String?            @db.VarChar(255)
+  soTienBangChu    String?            @db.VarChar(255)
+  tyGia            Int?
+  caNhan           String?            @db.VarChar(255)
+  file             String?            @db.VarChar(255)
+  id               Int                @id @default(autoincrement())
+  modifiedDate     DateTime?          @db.Timestamp(0)
+  status           Boolean?
+  users            users?             @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "invoiceIt_ibfk_1")
+  invoiceItDetails invoiceItDetails[]
 
-  @@index([maNcc], map: "maNcc")
-  @@index([kiotProductId], map: "kiotProductId")
-}
-
-model synsTimeKiot {
-  id      Int     @id @default(autoincrement())
-  keyName String? @unique(map: "keyName") @db.VarChar(255)
-  value   String? @db.VarChar(255)
-}
-
-model dataSoHoa {
-  id              Int         @id @default(autoincrement())
-  soVb            String?     @db.VarChar(100)
-  noiDung         String?     @db.VarChar(255)
-  ngayVb          DateTime?   @db.DateTime(0)
-  loaiVb          Int?
-  boPhanId        Int?
-  parentId        Int?
-  status          Boolean?
-  createDate      DateTime?   @db.Timestamp(0)
-  modifiedDate    DateTime?   @db.Timestamp(0)
-  userId          Int?
-  dmLoaiVbId      Int?
-  maPhiId         Int?
-  dataSoHoa       dataSoHoa?  @relation("dataSoHoaTodataSoHoa", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "FK_DATA_SOHOA_PARENT")
-  other_dataSoHoa dataSoHoa[] @relation("dataSoHoaTodataSoHoa")
-  users           users?      @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_1")
-  boPhan          boPhan?     @relation(fields: [boPhanId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_2")
-  dmLoaiVb        dmLoaiVb?   @relation(fields: [dmLoaiVbId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_3")
-  dmMaPhi         dmMaPhi?    @relation(fields: [maPhiId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dataSoHoa_ibfk_4")
-
+  @@unique([soHd, kyHieuHd])
   @@index([userId], map: "userId")
-  @@index([parentId], map: "FK_DATA_SOHOA_PARENT")
+}
+
+model invoiceItDetails {
+  id                Int       @id @default(autoincrement())
+  danhSachHang      String    @db.VarChar(255)
+  dvt               String    @db.VarChar(20)
+  sl                Int
+  donGia            Int
+  thanhTienTruocVat Int
+  loaiThue          String    @db.VarChar(5)
+  tienThueDongHang  Int
+  thanhTien         Int
+  tongTien          Int
+  userId            Int?
+  createDate        DateTime? @db.Date
+  invoiceItId       Int
+  modifiedDate      DateTime? @db.Timestamp(0)
+  status            Boolean?
+  users             users?    @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "invoiceItDetails_ibfk_2")
+  invoiceIt         invoiceIt @relation(fields: [invoiceItId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceItId])
+  @@index([userId], map: "userId")
+}
+
+model khoi {
+  maKhoi     String       @id @db.VarChar(50)
+  tenKhoi    String?      @db.VarChar(255)
+  nguoiDuyet String?      @db.VarChar(255)
+  quanLyKhoi Int?
+  khoiBpUser khoiBpUser[]
+}
+
+model khoiBpUser {
+  id                                Int     @id @default(autoincrement())
+  maKhoi                            String? @db.VarChar(50)
+  boPhanId                          Int?
+  userId                            Int?
+  managerId                         Int?
+  khoi                              khoi?   @relation(fields: [maKhoi], references: [maKhoi], onDelete: NoAction, map: "khoiBpUser_ibfk_1")
+  boPhan                            boPhan? @relation(fields: [boPhanId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "khoiBpUser_ibfk_2")
+  users                             users?  @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "khoiBpUser_ibfk_3")
+  users_khoiBpUser_managerIdTousers users?  @relation("khoiBpUser_managerIdTousers", fields: [managerId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "khoiBpUser_ibfk_4")
+
   @@index([boPhanId], map: "boPhanId")
-  @@index([dmLoaiVbId], map: "dmLoaiVbId")
-  @@index([maPhiId], map: "maPhiId")
-}
-
-model dmLoaiVb {
-  id           Int         @id @default(autoincrement())
-  userId       Int?
-  maLoaiVb     String?     @unique(map: "maLoaiVb") @db.VarChar(50)
-  name         String?     @db.VarChar(100)
-  status       Boolean?
-  createDate   DateTime?   @db.Timestamp(0)
-  modifiedDate DateTime?   @db.Timestamp(0)
-  dataSoHoa    dataSoHoa[]
-  users        users?      @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dmLoaiVb_ibfk_1")
-
+  @@index([maKhoi], map: "maKhoi")
   @@index([userId], map: "userId")
+  @@index([managerId], map: "managerId")
 }
 
-model dmMaPhi {
-  id            Int             @id @default(autoincrement())
-  userId        Int?
-  maPhi         Int?            @unique(map: "maPhi")
-  tenPhi        String?         @db.VarChar(255)
-  noiDung       String?         @db.VarChar(255)
-  status        Boolean?
-  createDate    DateTime?       @db.Timestamp(0)
-  modifiedDate  DateTime?       @db.Timestamp(0)
-  dataSoHoa     dataSoHoa[]
-  users         users?          @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "dmMaPhi_ibfk_1")
-  dmMaPhiDetail dmMaPhiDetail[]
-
-  @@index([userId], map: "userId")
-}
-
-model dmMaPhiDetail {
-  id       Int      @id @default(autoincrement())
-  maPhi    Int?
-  doiTuong String?  @db.VarChar(255)
-  dmMaPhi  dmMaPhi? @relation(fields: [maPhi], references: [maPhi], onDelete: Cascade, map: "dmMaPhiDetail_ibfk_1")
-
-  @@index([maPhi], map: "maPhi")
-}
-
-model detailPhieuDatHang {
-  id            Int           @id @default(autoincrement())
-  maPhieuId     Int?
-  maHang        String?       @db.VarChar(15)
-  tenSp         String?       @db.VarChar(255)
-  dvt           String?       @db.VarChar(10)
-  donGia        Decimal?      @db.Decimal(18, 4)
-  giamGia       Decimal?      @db.Decimal(18, 4)
-  thueSuat      String?       @db.VarChar(10)
-  soLuong       Int?
-  giaBan        Int?
-  kySoLieu      String?       @db.VarChar(255)
-  ghiChuHangHoa String?       @db.VarChar(255)
-  canhBao       String?       @db.VarChar(255)
-  slCoTheDat    String?       @db.VarChar(255)
-  tonCuoi       Int?
-  slKhoDat      Int?
-  slTonToiUu    Int?
-  slBanCuoi     Int?
-  slNhapNccCuoi Int?
-  ngayKhoDat    DateTime?     @db.Timestamp(0)
-  phieuDatHang  phieuDatHang? @relation(fields: [maPhieuId], references: [id], onDelete: Cascade, map: "detailPhieuDatHang_ibfk_1")
-
-  @@index([maPhieuId], map: "maPhieuId")
-}
-
-model detailPhieuDeXuat {
-  id             Int           @id @default(autoincrement())
-  maPhieuId      Int?
-  chiNhanh       String?       @db.VarChar(20)
-  maHang         String?       @db.VarChar(255)
-  tenNhaCungCap  String?       @db.VarChar(255)
-  tenHang        String?       @db.VarChar(255)
-  nhapChuyen     Int?
-  xuatBan        Int?
-  tonCuoi        Int?
-  slKhoDat       Int?
-  giaVon         Int?
-  giaBan         Int?
-  maPhieuDatHang String?       @db.VarChar(255)
-  ghiChu         String?       @db.VarChar(255)
-  thuMuaNhap     Int?
-  ngayKhoDat     DateTime?     @db.Timestamp(0)
-  nhapNcc        Int?
-  phieuDatHang   phieuDatHang? @relation(fields: [maPhieuId], references: [id], onDelete: Cascade, map: "detailPhieuDeXuat_ibfk_1")
-
-  @@index([maPhieuId], map: "maPhieuId")
+model phanQuyen {
+  id               Int                @id @default(autoincrement())
+  name             String?            @db.VarChar(100)
+  code             String?            @unique(map: "code") @db.VarChar(100)
+  module           String?            @db.VarChar(100)
+  status           Boolean?
+  createDate       DateTime?          @db.Timestamp(0)
+  modifiedDate     DateTime?          @db.Timestamp(0)
+  usersPhanQuyen   usersPhanQuyen[]
+  vaiTro_phanQuyen vaiTro_phanQuyen[]
 }
 
 model phieuDatHang {
@@ -464,7 +435,7 @@ model phieuDatHangDetail {
   soLuongGDDuyet   Int?
   giaBan           Int?
   kySoLieu         String?           @db.VarChar(255)
-  ghiChuHangHoa    String?           @db.VarChar(255)
+  ghiChuHangHoa    String?           @db.Text
   canhBao          String?           @db.VarChar(255)
   slCoTheDat       String?           @db.VarChar(255)
   tonCuoi          Int?
@@ -476,6 +447,25 @@ model phieuDatHangDetail {
   phieuDatHangTong phieuDatHangTong? @relation(fields: [phieuId], references: [id], onDelete: Cascade, map: "phieuDatHangDetail_ibfk_1")
 
   @@index([phieuId], map: "phieuId")
+}
+
+model phieuDatHangDuyet {
+  id               Int                          @id @default(autoincrement())
+  phieuId          Int
+  userId           Int
+  capDuyet         Int
+  trangThai        phieuDatHangDuyet_trangThai? @default(CHO_DUYET)
+  ngayDuyet        DateTime?                    @db.DateTime(0)
+  ghiChu           String?                      @db.Text
+  createDate       DateTime?                    @default(now()) @db.Timestamp(0)
+  phieuDatHangTong phieuDatHangTong             @relation(fields: [phieuId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "phieuDatHangDuyet_ibfk_1")
+  users            users                        @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "phieuDatHangDuyet_ibfk_2")
+
+  @@unique([phieuId, capDuyet, userId], map: "uk_phieu_cap_user")
+  @@index([capDuyet], map: "idx_capDuyet")
+  @@index([phieuId], map: "idx_phieu")
+  @@index([trangThai], map: "idx_trangThai")
+  @@index([userId], map: "idx_user")
 }
 
 model phieuDatHangTong {
@@ -515,7 +505,7 @@ model phieuDatHangTong {
 model phieuDeXuatDetail {
   id               Int               @id @default(autoincrement())
   phieuId          Int?
-  chuThich         String?           @db.VarChar(255)
+  chuThich         String?           @db.Text
   chiNhanh         String?           @db.VarChar(20)
   maHang           String?           @db.VarChar(255)
   tenNhaCungCap    String?           @db.VarChar(255)
@@ -528,7 +518,7 @@ model phieuDeXuatDetail {
   giaVon           Int?
   giaBan           Int?
   canhBao          String?           @db.VarChar(255)
-  ghiChuKho        String?           @db.VarChar(255)
+  ghiChuKho        String?           @db.Text
   thuMuaNhap       Int?
   ngayKhoDat       DateTime?         @db.Timestamp(0)
   phieuDatHangNhap String?           @db.VarChar(50)
@@ -538,23 +528,93 @@ model phieuDeXuatDetail {
   @@index([phieuId], map: "phieuId")
 }
 
-model phieuDatHangDuyet {
-  id               Int                          @id @default(autoincrement())
-  phieuId          Int
-  userId           Int
-  capDuyet         Int
-  trangThai        phieuDatHangDuyet_trangThai? @default(CHO_DUYET)
-  ngayDuyet        DateTime?                    @db.DateTime(0)
-  ghiChu           String?                      @db.Text
-  createDate       DateTime?                    @default(now()) @db.Timestamp(0)
-  phieuDatHangTong phieuDatHangTong             @relation(fields: [phieuId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "phieuDatHangDuyet_ibfk_1")
-  users            users                        @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "phieuDatHangDuyet_ibfk_2")
+model powerBi {
+  id           Int       @id @default(autoincrement())
+  title        String?   @db.VarChar(255)
+  link         String?   @db.VarChar(255)
+  userId       Int?
+  createDate   DateTime? @db.Timestamp(0)
+  status       Boolean?
+  modifiedDate DateTime? @db.Timestamp(0)
+  location     String?   @db.VarChar(255)
+  nhom         String    @default("BTD") @db.VarChar(20)
+  users        users?    @relation(fields: [userId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "powerBi_ibfk_1")
 
-  @@unique([phieuId, capDuyet, userId], map: "uk_phieu_cap_user")
-  @@index([capDuyet], map: "idx_capDuyet")
-  @@index([phieuId], map: "idx_phieu")
-  @@index([trangThai], map: "idx_trangThai")
-  @@index([userId], map: "idx_user")
+  @@index([userId], map: "userId")
+}
+
+model synsTimeKiot {
+  id      Int     @id @default(autoincrement())
+  keyName String? @unique(map: "keyName") @db.VarChar(255)
+  value   String? @db.VarChar(255)
+}
+
+model users {
+  userId                                 Int                 @id @default(autoincrement())
+  userName                               String?             @unique @db.VarChar(100)
+  fullName                               String?             @db.VarChar(255)
+  pass                                   String?             @db.VarChar(255)
+  email                                  String?             @db.VarChar(100)
+  address                                String?             @db.VarChar(255)
+  brithday                               DateTime?           @db.Timestamp(0)
+  phone                                  String?             @db.VarChar(20)
+  status                                 Boolean?
+  logo                                   String?             @db.VarChar(255)
+  refreshToken                           String?             @db.VarChar(255)
+  vaiTroId                               Int?
+  boPhanId                               Int?
+  createDate                             DateTime?           @db.Timestamp(0)
+  modifiedDate                           DateTime?           @db.Timestamp(0)
+  authType                               String?             @default("local") @db.VarChar(50)
+  managerId                              Int?
+  chucVu                                 String?             @db.VarChar(100)
+  quyenVersion                           Int                 @default(0)
+  boPhan_boPhan_quanLyBpTousers          boPhan[]            @relation("boPhan_quanLyBpTousers")
+  dataSoHoa                              dataSoHoa[]
+  dmLoaiVb                               dmLoaiVb[]
+  dmMaPhi                                dmMaPhi[]
+  invoiceIt                              invoiceIt[]
+  invoiceItDetails                       invoiceItDetails[]
+  khoiBpUser                             khoiBpUser[]
+  khoiBpUser_khoiBpUser_managerIdTousers khoiBpUser[]        @relation("khoiBpUser_managerIdTousers")
+  phieuDatHang                           phieuDatHang[]
+  phieuDatHangDuyet                      phieuDatHangDuyet[]
+  phieuDatHangTong                       phieuDatHangTong[]
+  powerBi                                powerBi[]
+  users                                  users?              @relation("usersTousers", fields: [managerId], references: [userId], onDelete: NoAction, onUpdate: NoAction, map: "fk_users_manager")
+  other_users                            users[]             @relation("usersTousers")
+  vaiTro                                 vaiTro?             @relation(fields: [vaiTroId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_ibfk_1")
+  boPhan                                 boPhan?             @relation(fields: [boPhanId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "users_ibfk_2")
+  usersPhanQuyen                         usersPhanQuyen[]
+
+  @@index([boPhanId], map: "boPhanId")
+  @@index([managerId], map: "fk_users_manager")
+  @@index([vaiTroId], map: "vaiTroId")
+}
+
+model vaiTro {
+  id               Int                @id @default(autoincrement())
+  name             String?            @db.VarChar(50)
+  dienGiai         String?            @db.VarChar(50)
+  status           Boolean?
+  createDate       DateTime?          @db.Timestamp(0)
+  modifiedDate     DateTime?          @db.Timestamp(0)
+  boPhanId         Int?
+  users            users[]
+  boPhan           boPhan?            @relation(fields: [boPhanId], references: [id], onDelete: Cascade, map: "vaiTro_ibfk_1")
+  vaiTro_phanQuyen vaiTro_phanQuyen[]
+
+  @@index([boPhanId], map: "boPhanId")
+}
+
+model vaiTro_phanQuyen {
+  vaiTroId    Int
+  phanQuyenId Int
+  vaiTro      vaiTro    @relation(fields: [vaiTroId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "vaiTro_phanQuyen_ibfk_1")
+  phanQuyen   phanQuyen @relation(fields: [phanQuyenId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "vaiTro_phanQuyen_ibfk_2")
+
+  @@id([vaiTroId, phanQuyenId])
+  @@index([phanQuyenId], map: "phanQuyenId")
 }
 
 model xntDetail {
@@ -573,20 +633,109 @@ model xntDetail {
   @@index([phieuId], map: "phieuId")
 }
 
-model dmChiNhanh {
-  id           Int       @id @default(autoincrement())
-  tenKho       String?   @db.VarChar(100)
-  createDate   DateTime? @db.Timestamp(0)
-  modifiedDate DateTime? @db.Timestamp(0)
+model dmHoSoDinhKem {
+  id           Int            @id @default(autoincrement())
+  name         String?        @db.VarChar(255)
   status       Boolean?
+  createDate   DateTime?      @default(now()) @db.Timestamp(0)
+  modifiedDate DateTime?      @default(now()) @db.Timestamp(0)
+  soHoaDinhKem soHoaDinhKem[]
 }
 
-model fileTemp {
+model soHoaData {
   id           Int       @id @default(autoincrement())
-  fileName     String?   @db.VarChar(255)
-  file         Bytes
+  soVb         String?   @unique(map: "soVb") @db.VarChar(100)
+  noiDung      String?   @db.VarChar(255)
+  ngayVb       DateTime? @db.Timestamp(0)
+  ngayKy       DateTime? @db.Timestamp(0)
+  boPhanId     Int?
+  dmLoaiVbId   Int?
+  maPhi        Int?
+  status       Boolean?
   createDate   DateTime? @db.Timestamp(0)
   modifiedDate DateTime? @db.Timestamp(0)
+  file         String?   @db.VarChar(255)
+}
+
+model soHoaDinhKem {
+  id                                            Int                @id @default(autoincrement())
+  soVb                                          String?            @db.VarChar(255)
+  dinhKemId                                     Int?
+  file                                          String?            @db.VarChar(255)
+  dataSoHoaId                                   Int?
+  maBaoMat                                      String?            @db.VarChar(100)
+  dataSoHoa_soHoaDinhKem_dataSoHoaIdTodataSoHoa dataSoHoa?         @relation("soHoaDinhKem_dataSoHoaIdTodataSoHoa", fields: [dataSoHoaId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_shdk_datasohoa")
+  soHoaData                                     dataSoHoa?         @relation(fields: [soVb], references: [soVb], onDelete: Cascade, map: "soHoaDinhKem_ibfk_1")
+  dmHoSoDinhKem                                 dmHoSoDinhKem?     @relation(fields: [dinhKemId], references: [id], onDelete: Cascade, map: "soHoaDinhKem_ibfk_2")
+  soHoaDinhKemFile                              soHoaDinhKemFile[]
+
+  @@index([soVb], map: "soVb")
+  @@index([dinhKemId], map: "dinhKemId")
+  @@index([dataSoHoaId], map: "fk_shdk_datasohoa")
+}
+
+model thuMucNas {
+  id            Int             @id @default(autoincrement())
+  duongDan      String?         @unique(map: "duongDan") @db.VarChar(255)
+  tenThuMuc     String?         @db.VarChar(255)
+  boPhanId      Int?
+  syncAt        DateTime?       @db.Timestamp(0)
+  thuMucNasUser thuMucNasUser[]
+}
+
+model thuMucNasUser {
+  id          Int        @id @default(autoincrement())
+  thuMucId    Int?
+  tenDangNhap String?    @db.VarChar(100)
+  loai        String?    @db.VarChar(255)
+  thuMucNas   thuMucNas? @relation(fields: [thuMucId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_thumucnasuser_thumuc")
+
+  @@unique([thuMucId, tenDangNhap], map: "uq_thumuc_user")
+  @@index([tenDangNhap], map: "idx_tendangnhap")
+}
+
+model usersPhanQuyen {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  phanQuyenId Int
+  loai        String    @default("ALLOW") @db.VarChar(10)
+  createDate  DateTime? @default(now()) @db.Timestamp(0)
+  phanQuyen   phanQuyen @relation(fields: [phanQuyenId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_upq_phanquyen")
+  users       users     @relation(fields: [userId], references: [userId], onDelete: Cascade, onUpdate: NoAction, map: "fk_upq_user")
+
+  @@unique([userId, phanQuyenId], map: "uq_user_phanquyen")
+  @@index([phanQuyenId], map: "idx_upq_phanquyen")
+}
+
+model soHoaDinhKemFile {
+  id           Int          @id @default(autoincrement())
+  dinhKemId    Int
+  file         String       @db.VarChar(255)
+  tenFile      String?      @db.VarChar(255)
+  thuTu        Int          @default(0)
+  createDate   DateTime?    @default(now()) @db.Timestamp(0)
+  soHoaDinhKem soHoaDinhKem @relation(fields: [dinhKemId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_shdkf_dinhkem")
+
+  @@index([dinhKemId], map: "idx_shdkf_dinhkem")
+}
+
+model soHoaFile {
+  id          Int       @id @default(autoincrement())
+  dataSoHoaId Int
+  file        String    @db.VarChar(255)
+  tenFile     String?   @db.VarChar(255)
+  thuTu       Int       @default(0)
+  createDate  DateTime? @default(now()) @db.Timestamp(0)
+  dataSoHoa   dataSoHoa @relation(fields: [dataSoHoaId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_shf_doc")
+
+  @@index([dataSoHoaId], map: "idx_shf_doc")
+}
+
+enum phieuDatHangDuyet_trangThai {
+  CHO_DUYET
+  DA_DUYET
+  TU_CHOI
+  MAT_LUOC
 }
 
 enum phieuDatHangTong_trangThai {
@@ -595,11 +744,4 @@ enum phieuDatHangTong_trangThai {
   DA_DUYET
   TRA_LAI
   DA_IN
-}
-
-enum phieuDatHangDuyet_trangThai {
-  CHO_DUYET
-  DA_DUYET
-  TU_CHOI
-  MAT_LUOC
 }

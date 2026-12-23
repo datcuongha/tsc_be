@@ -27,7 +27,6 @@ async function bootstrap() {
   app.useStaticAssets(join(__dirname, '..', 'uploads'), {
     prefix: '/uploads/', // URL truy cập file
   });
-
   // Thay đổi kích thước payload tối đa
   app.use(bodyParser.json({ limit: '10mb' })); // 10MB
   app.use(bodyParser.urlencoded({ limit: '10mb', extended: true }));

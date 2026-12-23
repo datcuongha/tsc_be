@@ -18,6 +18,12 @@ import * as XLSX from 'xlsx';
 export class BophanController {
   constructor(private readonly bophanService: BophanService) {}
 
+  // ----- LẤY DANH SÁCH KHỐI ----- //
+  @Get('getDataKhoi')
+  getDataKhoi() {
+    return this.bophanService.getDataKhoi();
+  }
+
   // ----- LẤY THÔNG TIN BỘ PHẬN ----- //
   @Get('getDataBp')
   getDataBp() {
@@ -27,14 +33,14 @@ export class BophanController {
   // ----- TẠO BỘ PHẬN ----- //
   @Post('createBp')
   createBp(@Body() body: any, @Req() req: any) {
-    const currentUser = req.user.data.fullName;
+    const currentUser = req.user.fullName;
     return this.bophanService.createBp(body, currentUser);
   }
 
   // ----- SỬA THÔNG TIN BỘ PHẬN ----- //
   @Post('editBp')
   editBp(@Body() body: any, @Req() req: any) {
-    const currentUser = req.user.data.fullName;
+    const currentUser = req.user.fullName;
     return this.bophanService.editBp(body, currentUser);
   }
 

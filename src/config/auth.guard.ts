@@ -4,63 +4,31 @@
 //   Injectable,
 //   UnauthorizedException,
 // } from '@nestjs/common';
+
 // import { checkToken } from './jwt';
 
-// @Injectable()
-// export class AuthGuard implements CanActivate {
-//   canActivate(context: ExecutionContext): boolean {
-//     const req = context.switchToHttp().getRequest();
+// type AccessTokenData = {
+//   userId: number;
+//   vaiTroId: number | null;
+//   email?: string | null;
+//   fullName?: string | null;
+//   authType?: string | null;
+//   permissions?: string[];
+// };
 
-//     const url = req.url;
-
-//     // 👇 bỏ qua login
-//     if (url.includes('/auth/login') || url.includes('/auth/refresh-token')) {
-//       return true;
-//     }
-
-//     const authHeader = req.headers.authorization;
-
-//     if (!authHeader) {
-//       throw new UnauthorizedException('Thiếu token');
-//     }
-
-//     const token = authHeader.split(' ')[1];
-
-//     if (!token) {
-//       throw new UnauthorizedException('Thiếu token');
-//     }
-
-//     try {
-//       const decoded = checkToken(token);
-
-//       req.user = decoded;
-//       return true;
-//     } catch (error: any) {
-//       if (error.name === 'TokenExpiredError') {
-//         throw new UnauthorizedException({
-//           message: 'Token đã hết hạn',
-//           code: 'TOKEN_EXPIRED',
-//         });
-//       }
-//     }
-//   }
-// }
-// import {
-//   CanActivate,
-//   ExecutionContext,
-//   Injectable,
-//   UnauthorizedException,
-// } from '@nestjs/common';
-// import { checkToken } from './jwt';
+// type AccessTokenPayload = {
+//   data: AccessTokenData;
+//   iat?: number;
+//   exp?: number;
+// };
 
 // @Injectable()
 // export class AuthGuard implements CanActivate {
 //   canActivate(context: ExecutionContext): boolean {
 //     const request = context.switchToHttp().getRequest();
 
-//     const url = request.originalUrl || request.url;
+//     const url = request.originalUrl || request.url || '';
 
-//     // Những API không cần token
 //     const publicUrls = [
 //       '/auth/login',
 //       '/auth/refresh-token',
@@ -93,16 +61,17 @@
 //     }
 
 //     try {
-//       const decoded = checkToken(token);
+//       const decoded = checkToken(token) as AccessTokenPayload;
 
-//       if (!decoded) {
+//       if (!decoded?.data?.userId) {
 //         throw new UnauthorizedException({
 //           message: 'Token không hợp lệ',
 //           code: 'TOKEN_INVALID',
 //         });
 //       }
 
-//       request.user = decoded;
+//       // Quan trọng: lấy data bên trong token
+//       request.user = decoded.data;
 
 //       return true;
 //     } catch (error: any) {
@@ -132,6 +101,7 @@ import {
 } from '@nestjs/common';
 
 import { checkToken } from './jwt';
+import { layQuyenVersion } from './quyen';
 
 type AccessTokenData = {
   userId: number;
@@ -140,6 +110,8 @@ type AccessTokenData = {
   fullName?: string | null;
   authType?: string | null;
   permissions?: string[];
+  // Phiên bản quyền lúc cấp token; lệch với DB nghĩa là quyền đã bị đổi
+  qv?: number;
 };
 
 type AccessTokenPayload = {
@@ -150,7 +122,7 @@ type AccessTokenPayload = {
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
 
     const url = request.originalUrl || request.url || '';
@@ -186,8 +158,10 @@ export class AuthGuard implements CanActivate {
       });
     }
 
+    let decoded: AccessTokenPayload;
+
     try {
-      const decoded = checkToken(token) as AccessTokenPayload;
+      decoded = checkToken(token) as AccessTokenPayload;
 
       if (!decoded?.data?.userId) {
         throw new UnauthorizedException({
@@ -195,11 +169,6 @@ export class AuthGuard implements CanActivate {
           code: 'TOKEN_INVALID',
         });
       }
-
-      // Quan trọng: lấy data bên trong token
-      request.user = decoded.data;
-
-      return true;
     } catch (error: any) {
       if (error?.name === 'TokenExpiredError') {
         throw new UnauthorizedException({
@@ -217,5 +186,20 @@ export class AuthGuard implements CanActivate {
         code: 'TOKEN_INVALID',
       });
     }
+
+    // Quyền của người này đã bị đổi sau khi cấp token → bắt đăng nhập lại
+    const version = await layQuyenVersion(decoded.data.userId);
+
+    if ((decoded.data.qv ?? 0) !== version) {
+      throw new UnauthorizedException({
+        message: 'Quyền của bạn đã thay đổi, vui lòng đăng nhập lại',
+        code: 'QUYEN_THAY_DOI',
+      });
+    }
+
+    // Quan trọng: lấy data bên trong token
+    request.user = decoded.data;
+
+    return true;
   }
 }

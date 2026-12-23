@@ -102,7 +102,17 @@ export class DanhmucService {
         status: true,
       },
     });
-    return { message: 'Thành cônng', content, date: new Date() };
+    return { message: 'Thành công', content, date: new Date() };
+  }
+
+  // ----- LẤY DANH MỤC HỒ SƠ ĐÍNH KÈM ----- //
+  async getAllHoSoDinhKem() {
+    const content = await this.prisma.dmHoSoDinhKem.findMany({
+      where: {
+        status: true,
+      },
+    });
+    return { message: 'Thành công', content, date: new Date() };
   }
 
   // ----- LẤY TOKEN KIOT ----- //
@@ -146,7 +156,66 @@ export class DanhmucService {
     return { message: 'Thành công', content, date: new Date() };
   }
 
+  // ----- LẤY DANH MỤC MÃ PHÍ ----- //
+  async getAllDmmp() {
+    const content = await this.prisma.dmMaPhi.findMany({
+      where: {
+        status: true,
+      },
+    });
+    return { message: 'Thành công', content, date: new Date() };
+  }
+
   // ----- LẤY API DANH MỤC HÀNG HOÁ KIOT ----- //
+  private syncStatus: {
+    running: boolean;
+    startedAt: Date | null;
+    finishedAt: Date | null;
+    total: number | null;
+    error: string | null;
+  } = {
+    running: false,
+    startedAt: null,
+    finishedAt: null,
+    total: null,
+    error: null,
+  };
+
+  startSyncDmhhKiot() {
+    // Đang chạy thì không chạy chồng lên
+    if (this.syncStatus.running) {
+      return { message: 'Đang đồng bộ, vui lòng chờ', ...this.syncStatus };
+    }
+
+    this.syncStatus = {
+      running: true,
+      startedAt: new Date(),
+      finishedAt: null,
+      total: null,
+      error: null,
+    };
+
+    // Không await: chạy nền, trả lời ngay
+    this.syncDmhhKiot()
+      .then((result: any) => {
+        this.syncStatus.total = result?.total ?? 0;
+      })
+      .catch((error: any) => {
+        this.syncStatus.error = error?.message ?? String(error);
+        console.error('Sync Kiot lỗi:', error);
+      })
+      .finally(() => {
+        this.syncStatus.running = false;
+        this.syncStatus.finishedAt = new Date();
+      });
+
+    return { message: 'Đã bắt đầu đồng bộ', ...this.syncStatus };
+  }
+
+  getSyncStatusDmhhKiot() {
+    return this.syncStatus;
+  }
+
   async syncDmhhKiot() {
     const accessTokenKiot = await this.getAccessTokenKiot();
 
@@ -498,31 +567,6 @@ export class DanhmucService {
     };
   }
 
-  // ----- DOWNLOAD FILE ĐỊNH MỨC ----- //
-  async downloadDinhMuc() {
-    const fileTemp = await this.prisma.fileTemp.findFirst({
-      orderBy: {
-        id: 'asc',
-      },
-      select: {
-        id: true,
-        fileName: true,
-        file: true,
-      },
-    });
-
-    if (!fileTemp?.file) {
-      throw new NotFoundException('Không tìm thấy file định mức');
-    }
-
-    return {
-      fileName: fileTemp.fileName || 'file-dinh-muc.xlsx',
-
-      // Prisma Bytes/Uint8Array → Node Buffer
-      fileBuffer: Buffer.from(fileTemp.file),
-    };
-  }
-
   // ----- IMPORT NCC ----- //
   async importDmncc(body: any[]) {
     // Lọc bỏ dòng trống
@@ -596,10 +640,135 @@ export class DanhmucService {
     };
   }
 
+  // ----- IMPORT DANH MỤC MÃ PHÍ ----- //
+  async importDmmp(data: any[], fullName: string) {
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new BadRequestException('File không có dữ liệu');
+    }
+
+    const chuckSize = 100;
+    const concurrentSize = 10;
+
+    let successCount = 0;
+    let errorCount = 0;
+
+    const normalizedBody = data.map((item) => {
+      const normalizedItem: Record<string, unknown> = {};
+
+      Object.entries(item).forEach(([key, value]) => {
+        normalizedItem[normalizeExcelKey(key)] = value;
+      });
+      return normalizedItem;
+    });
+
+    for (let index = 0; index < normalizedBody.length; index += chuckSize) {
+      const chunk = normalizedBody.slice(index, index + chuckSize);
+      for (let item = 0; item < chunk.length; item += concurrentSize) {
+        const itemBatch = chunk.slice(item, item + concurrentSize);
+        await Promise.all(
+          itemBatch.map(async (i) => {
+            const maPhi = normalizeCode(i.Code);
+
+            if (!maPhi) {
+              errorCount += 1;
+
+              console.error('❌ Dòng Excel không có Code');
+
+              return;
+            }
+
+            try {
+              const now = new Date();
+
+              const code = i.Code || null;
+              const name = String(i.Name ?? '').trim() || null;
+
+              await this.prisma.dmMaPhi.upsert({
+                where: {
+                  maPhi: Number(code),
+                },
+                update: {
+                  name,
+                  modifiedDate: now,
+                  status: true,
+                },
+                create: {
+                  maPhi: Number(code),
+                  name,
+                  status: true,
+                  createDate: now,
+                },
+              });
+
+              successCount += 1;
+              console.log(`✅ ${code} - ${name}}%`);
+            } catch (error) {
+              errorCount += 1;
+              console.error(
+                `❌ Lỗi import Mã phí ${maPhi}:`,
+                error instanceof Error ? error.message : error,
+              );
+            }
+          }),
+        );
+      }
+      console.log(
+        `Đã xử lý ${Math.min(
+          index + chuckSize,
+          normalizedBody.length,
+        )}/${normalizedBody.length}`,
+      );
+    }
+    await this.prisma.history.create({
+      data: {
+        userEdit: fullName,
+        module: 'DANH-MUC',
+        action: 'IMPORT DANH MỤC MÃ PHÍ',
+        recordId: fullName,
+        description: `${fullName} đã import danh mục mã phí, tổng ${successCount} mã`,
+        createDate: new Date(),
+      },
+    });
+    return {
+      success: errorCount === 0,
+      total: normalizedBody.length,
+      successCount,
+      errorCount,
+
+      message:
+        errorCount === 0
+          ? `Import danh mục mã phí thành công tổng ${successCount}`
+          : `Import hoàn tất: thành công ${successCount}, lỗi ${errorCount}`,
+    };
+  }
+
+  // ----- DOWNLOAD FILE ĐỊNH MỨC ----- //
+  async downloadDinhMuc() {
+    const fileTemp = await this.prisma.fileTemp.findFirst({
+      orderBy: {
+        id: 'asc',
+      },
+      select: {
+        id: true,
+        fileName: true,
+        file: true,
+      },
+    });
+
+    if (!fileTemp?.file) {
+      throw new NotFoundException('Không tìm thấy file định mức');
+    }
+
+    return {
+      fileName: fileTemp.fileName || 'file-dinh-muc.xlsx',
+
+      // Prisma Bytes/Uint8Array → Node Buffer
+      fileBuffer: Buffer.from(fileTemp.file),
+    };
+  }
+
   // ----- TÌM MÃ HÀNG ----- //
   async getDmhhByMaHang(maHang: string) {
-    console.log(maHang);
-
     const content = await this.prisma.dmhhFast.findFirst({
       where: {
         maHang: maHang.trim(),
@@ -620,7 +789,6 @@ export class DanhmucService {
         },
       },
     });
-    console.log(content);
 
     return {
       message: 'Thành công',

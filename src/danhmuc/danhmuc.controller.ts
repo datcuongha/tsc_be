@@ -53,10 +53,31 @@ export class DanhmucController {
     return this.danhmucService.getAllDmncc();
   }
 
+  // ----- LẤY DANH MỤC MÃ PHÍ -----//
+  @Get('getAllDmmp')
+  getAllDmmp() {
+    return this.danhmucService.getAllDmmp();
+  }
+
+  // ----- LÁY DANH MỤC HỒ SƠ ĐÍNH KÈM ----- //
+  @Get('getAllHoSoDinhKem')
+  getAllHoSoDinhKem() {
+    return this.danhmucService.getAllHoSoDinhKem();
+  }
+
   // ----- LẤY API DANH MỤC HÀNG HOÁ KIOT ----- //
+  // @Get('syncDmhhKiot')
+  // syncDmhhKiot() {
+  //   return this.danhmucService.syncDmhhKiot();
+  // }
   @Get('syncDmhhKiot')
   syncDmhhKiot() {
-    return this.danhmucService.syncDmhhKiot();
+    return this.danhmucService.startSyncDmhhKiot(); // đổi tên hàm
+  }
+
+  @Get('syncDmhhKiotStatus')
+  syncDmhhKiotStatus() {
+    return this.danhmucService.getSyncStatusDmhhKiot();
   }
 
   // ----- LẤY TOKEN KIOT ----- //
@@ -98,6 +119,29 @@ export class DanhmucController {
     }
 
     return this.danhmucService.importDinhMuc(file, fullName);
+  }
+
+  // ----- IMPORT DANH MỤC MÃ PHÍ ----- //
+  @Post('importDmmp')
+  @UseInterceptors(FileInterceptor('file'))
+  async importDmmp(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
+    if (!file) {
+      throw new BadRequestException('Không nhận được file');
+    }
+
+    const fullName = req.user.fullName;
+
+    const workbook = XLSX.read(file.buffer, {
+      type: 'buffer',
+    });
+
+    const sheetName = workbook.SheetNames[0];
+
+    const worksheet = workbook.Sheets[sheetName];
+
+    const data = XLSX.utils.sheet_to_json(worksheet);
+
+    return this.danhmucService.importDmmp(data, fullName);
   }
 
   // ----- DOWNLOAD FILE ĐỊNH MỨC ----- //

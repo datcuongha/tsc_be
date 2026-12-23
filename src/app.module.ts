@@ -24,6 +24,7 @@ import { MailerModule } from '@nestjs-modules/mailer';
 import { AuthGuard } from './config/auth.guard';
 import { APP_GUARD } from '@nestjs/core';
 import { PermissionsGuard } from './config/permissions.guard';
+import { SyncNasModule } from './sync-nas/sync-nas.module';
 @Module({
   imports: [
     UserModule,
@@ -67,6 +68,7 @@ import { PermissionsGuard } from './config/permissions.guard';
         from: `"BENTHANHTSC" <${process.env.MAIL_USER}>`,
       },
     }),
+    SyncNasModule,
   ],
 
   controllers: [AppController],

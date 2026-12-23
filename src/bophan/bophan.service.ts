@@ -5,52 +5,124 @@ import { PrismaClient } from '@prisma/client';
 export class BophanService {
   prisma = new PrismaClient();
 
-  // ----- LẤY THÔNG TIN BỘ PHẬN ----- //
+  // ----- LẤY DANH SÁCH KHỐI ----- //
+  async getDataKhoi() {
+    const content = await this.prisma.khoi.findMany({});
+    return { message: 'Thành công', content, date: new Date() };
+  }
+
+  // ----- LẤY DANH SÁCH BỘ PHẬN ----- //
   async getDataBp() {
-    const content = await this.prisma.boPhan.findMany({});
+    const list = await this.prisma.boPhan.findMany({
+      where: { status: true },
+      include: {
+        khoiBpUser: {
+          select: {
+            maKhoi: true,
+            khoi: { select: { tenKhoi: true } },
+            users: {
+              select: {
+                userId: true,
+                userName: true,
+                fullName: true,
+                chucVu: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { status: 'desc' },
+    });
+
+    const content = list.map(({ khoiBpUser, ...bp }) => {
+      // 1 bộ phận chỉ thuộc 1 khối, lấy từ dòng nào có maKhoi
+      const khoiRow = khoiBpUser.find((row) => row.maKhoi);
+
+      // Gom user (bỏ dòng không có user, bỏ trùng)
+      const userMap = new Map<number, any>();
+      khoiBpUser.forEach((row) => {
+        if (row.users) userMap.set(row.users.userId, row.users);
+      });
+
+      return {
+        ...bp,
+        maKhoi: khoiRow?.maKhoi ?? null,
+        tenKhoi: khoiRow?.khoi?.tenKhoi ?? null,
+        users: [...userMap.values()],
+      };
+    });
+
     return { message: 'Thành công', content, date: new Date() };
   }
 
   // ----- TẠO BỘ PHẬN ----- //
   async createBp(body: any, currentUser: string) {
+    console.log(currentUser);
+
     const checkBp = await this.prisma.boPhan.findFirst({
-      where: {
-        maBp: body.maBp,
-      },
+      where: { maBp: body.maBp },
     });
 
     if (checkBp) {
       throw new HttpException(
-        {
-          status: HttpStatus.BAD_REQUEST,
-          message: 'Mã bộ phận đã tồn tại',
-        },
+        { status: HttpStatus.BAD_REQUEST, message: 'Mã bộ phận đã tồn tại' },
         HttpStatus.BAD_REQUEST,
       );
     }
 
-    const data = await this.prisma.boPhan.create({
-      data: {
-        maBp: body.maBp,
-        name: body.name,
-        status: true,
-        createDate: new Date(),
-      },
-    });
+    // Bộ phận bắt buộc thuộc 1 khối
+    const maKhoi = String(body.tenKhoi ?? '').trim();
 
-    await this.prisma.history.create({
-      data: {
-        userEdit: currentUser,
-        module: 'BỘ PHẬN',
-        action: 'TẠO',
-        recordId: String(data.id),
-        description: `Tạo mã bộ phận ${data.maBp} - ${data.name}`,
-        newData: {
-          maBp: data.maBp,
-          name: data.name,
-          status: data.status,
+    if (!maKhoi) {
+      throw new HttpException(
+        { status: HttpStatus.BAD_REQUEST, message: 'Vui lòng chọn khối' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const khoi = await this.prisma.khoi.findUnique({ where: { maKhoi } });
+
+    if (!khoi) {
+      throw new HttpException(
+        { status: HttpStatus.BAD_REQUEST, message: 'Khối không tồn tại' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    // Tạo bộ phận + gán khối + ghi lịch sử trong cùng một transaction
+    const data = await this.prisma.$transaction(async (tx) => {
+      const bp = await tx.boPhan.create({
+        data: {
+          maBp: body.maBp,
+          name: body.name,
+          quanLyBp: Number(body.quanLyBp),
+          status: true,
+          createDate: new Date(),
         },
-      },
+      });
+
+      await tx.khoiBpUser.create({
+        data: { maKhoi, boPhanId: bp.id },
+      });
+
+      await tx.history.create({
+        data: {
+          userEdit: currentUser,
+          module: 'BỘ PHẬN',
+          action: 'TẠO',
+          recordId: String(bp.id),
+          description: `Tạo mã bộ phận ${bp.maBp} - ${bp.name} (khối ${khoi.tenKhoi ?? maKhoi})`,
+          newData: {
+            maBp: bp.maBp,
+            name: bp.name,
+            quanLyBp: body.quanLyBp,
+            status: bp.status,
+            maKhoi,
+          },
+        },
+      });
+
+      return bp;
     });
 
     return { message: 'Thành công', data, date: new Date() };
@@ -73,55 +145,98 @@ export class BophanService {
         HttpStatus.BAD_REQUEST,
       );
     }
+    const maKhoi = String(body.maKhoi ?? '').trim();
 
-    const data = await this.prisma.boPhan.update({
-      where: {
-        id: body.id,
-      },
-      data: {
-        maBp: body.maBp,
-        name: body.name,
-        status: body.status,
-        modifiedDate: new Date(),
-      },
+    const khoi = await this.prisma.khoi.findUnique({ where: { maKhoi } });
+
+    if (!khoi) {
+      throw new HttpException(
+        { status: HttpStatus.BAD_REQUEST, message: 'Khối không tồn tại' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const data = await this.prisma.$transaction(async (tx) => {
+      const bp = await tx.boPhan.update({
+        where: {
+          id: body.id,
+        },
+        data: {
+          maBp: body.maBp,
+          name: body.name,
+          quanLyBp: Number(body.quanLyBp),
+          status: body.status,
+          modifiedDate: new Date(),
+        },
+      });
+
+      const updated = await tx.khoiBpUser.updateMany({
+        where: { boPhanId: bp.id },
+        data: { maKhoi },
+      });
+
+      if (updated.count === 0) {
+        await tx.khoiBpUser.create({ data: { maKhoi, boPhanId: bp.id } });
+      }
+
+      // Khối cũ của bộ phận (lấy trước khi cập nhật)
+      const oldKhoiRow = await this.prisma.khoiBpUser.findFirst({
+        where: { boPhanId: body.id, maKhoi: { not: null } },
+        include: { khoi: true },
+      });
+
+      const oldMaKhoi = oldKhoiRow?.maKhoi ?? null;
+
+      const changes: string[] = [];
+
+      if (maKhoi !== oldMaKhoi) {
+        changes.push(`Mã khối: "${oldMaKhoi}"→ "${maKhoi}"  `);
+      }
+
+      if (checkBp.maBp !== bp.maBp) {
+        changes.push(`Mã bộ phận: "${checkBp.maBp}" → "${bp.maBp}" `);
+      }
+
+      if (checkBp.name !== bp.name) {
+        changes.push(`Tên bộ phận: "${checkBp.name}" → "${bp.name}"`);
+      }
+      if (checkBp.quanLyBp !== bp.quanLyBp) {
+        changes.push(
+          `Trường bộ phận: "${checkBp.quanLyBp}" → "${bp.quanLyBp}"`,
+        );
+      }
+
+      if (checkBp.status !== bp.status) {
+        changes.push(`Trạng thái: "${checkBp.status}" → "${bp.status}"`);
+      }
+
+      await this.prisma.history.create({
+        data: {
+          userEdit: currentUser,
+          module: 'BỘ PHẬN',
+          action: 'CẬP NHẬT',
+          recordId: String(bp.id),
+          description:
+            changes.length > 0
+              ? `Cập nhật bộ phận ${bp.name}: ${changes.join(', ')}`
+              : `Cập nhật bộ phận ${bp.name}`,
+          oldData: {
+            maBp: checkBp.maBp,
+            name: checkBp.name,
+            quanLyBp: checkBp.quanLyBp,
+            status: checkBp.status,
+          },
+          newData: {
+            maBp: bp.maBp,
+            name: bp.name,
+            quanLyBp: bp.quanLyBp,
+            status: bp.status,
+          },
+        },
+      });
+      return bp;
     });
 
-    const changes: string[] = [];
-
-    if (checkBp.maBp !== data.maBp) {
-      changes.push(`Mã bộ phận: "${checkBp.maBp}" → "${data.maBp}" `);
-    }
-
-    if (checkBp.name !== data.name) {
-      changes.push(`Tên bộ phận: "${checkBp.name}" → "${data.name}"`);
-    }
-
-    if (checkBp.status !== data.status) {
-      changes.push(`Trạng thái: "${checkBp.status}" → "${data.status}"`);
-    }
-
-    await this.prisma.history.create({
-      data: {
-        userEdit: currentUser,
-        module: 'BỘ PHẬN',
-        action: 'CẬP NHẬT',
-        recordId: String(data.id),
-        description:
-          changes.length > 0
-            ? `Cập nhật bộ phận ${data.name}: ${changes.join(', ')}`
-            : `Cập nhật bộ phận ${data.name}`,
-        oldData: {
-          maBp: checkBp.maBp,
-          name: checkBp.name,
-          status: checkBp.status,
-        },
-        newData: {
-          maBp: data.maBp,
-          name: data.name,
-          status: data.status,
-        },
-      },
-    });
     return { message: 'Thành công', data, date: new Date() };
   }
 

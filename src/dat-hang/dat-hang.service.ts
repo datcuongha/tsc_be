@@ -18,60 +18,277 @@ export class DatHangService {
   prisma = new PrismaClient();
 
   // ----- LẤY TẤT CẢ ĐƠN ĐẶT HÀNG ----- //
-  async getAllDatHang(currentUser: number) {
-    // Lấy danh sách phiếu
-    const content = await this.prisma.phieuDatHangTong.findMany({
-      include: {
-        phieuDatHangDetail: true,
-        phieuDeXuatDetail: true,
-        phieuDatHangDuyet: {
-          include: {
-            users: {
-              select: {
-                userId: true,
-                fullName: true,
+  async getAllDonDatHang(
+    currentUser: number,
+    page = 1,
+    limit = 50,
+    search = '',
+    filter?: {
+      ncc?: string[];
+      trangThai?: string;
+      fromDate?: string;
+      toDate?: string;
+      year?: string;
+      month?: string;
+    },
+  ) {
+    // =========================
+    // PAGINATION
+    // =========================
+    const safePage = Math.max(Number(page) || 1, 1);
+    const safeLimit = Math.max(Number(limit) || 50, 1);
+    const skip = (safePage - 1) * safeLimit;
+
+    // =========================
+    // NORMALIZE FILTER
+    // =========================
+    const searchValue = String(search ?? '').trim();
+
+    const nccList = Array.isArray(filter?.ncc)
+      ? filter.ncc.map((item) => String(item).trim()).filter(Boolean)
+      : [];
+
+    const selectedYear = Number(filter?.year);
+    const selectedMonth = Number(filter?.month);
+
+    if (
+      filter?.month &&
+      (!selectedMonth || selectedMonth < 1 || selectedMonth > 12)
+    ) {
+      throw new BadRequestException('Tháng không hợp lệ');
+    }
+
+    if (filter?.month && !selectedYear) {
+      throw new BadRequestException('Vui lòng chọn năm khi lọc theo tháng');
+    }
+
+    // =========================
+    // DATE RANGE
+    // =========================
+    let dateFilter:
+      | {
+          gte?: Date;
+          lte?: Date;
+          lt?: Date;
+        }
+      | undefined;
+
+    /*
+     * Ưu tiên từ ngày - đến ngày.
+     * Ngày nhập từ frontend được hiểu theo giờ Việt Nam.
+     */
+    if (filter?.fromDate || filter?.toDate) {
+      const fromDate = filter.fromDate
+        ? new Date(`${filter.fromDate}T00:00:00.000+07:00`)
+        : undefined;
+
+      const toDate = filter.toDate
+        ? new Date(`${filter.toDate}T23:59:59.999+07:00`)
+        : undefined;
+
+      if (fromDate && Number.isNaN(fromDate.getTime())) {
+        throw new BadRequestException('Từ ngày không hợp lệ');
+      }
+
+      if (toDate && Number.isNaN(toDate.getTime())) {
+        throw new BadRequestException('Đến ngày không hợp lệ');
+      }
+
+      if (fromDate && toDate && fromDate > toDate) {
+        throw new BadRequestException('Từ ngày không được lớn hơn đến ngày');
+      }
+
+      dateFilter = {
+        ...(fromDate ? { gte: fromDate } : {}),
+        ...(toDate ? { lte: toDate } : {}),
+      };
+    } else if (selectedYear > 0 && selectedMonth >= 1 && selectedMonth <= 12) {
+      /*
+       * Lọc theo tháng + năm.
+       * Sử dụng đầu tháng kế tiếp làm giới hạn loại trừ.
+       */
+      const nextMonth = selectedMonth === 12 ? 1 : selectedMonth + 1;
+
+      const nextYear = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
+
+      const monthText = String(selectedMonth).padStart(2, '0');
+
+      const nextMonthText = String(nextMonth).padStart(2, '0');
+
+      const periodStart = new Date(
+        `${selectedYear}-${monthText}-01T00:00:00.000+07:00`,
+      );
+
+      const periodEnd = new Date(
+        `${nextYear}-${nextMonthText}-01T00:00:00.000+07:00`,
+      );
+
+      dateFilter = {
+        gte: periodStart,
+        lt: periodEnd,
+      };
+    } else if (selectedYear > 0) {
+      /*
+       * Chỉ lọc theo năm.
+       */
+      const periodStart = new Date(`${selectedYear}-01-01T00:00:00.000+07:00`);
+
+      const periodEnd = new Date(
+        `${selectedYear + 1}-01-01T00:00:00.000+07:00`,
+      );
+
+      dateFilter = {
+        gte: periodStart,
+        lt: periodEnd,
+      };
+    }
+
+    // =========================
+    // PRISMA WHERE
+    // =========================
+    const where: any = {
+      ...(searchValue
+        ? {
+            OR: [
+              {
+                tenNcc: {
+                  contains: searchValue,
+                },
+              },
+              {
+                maPhieu: {
+                  contains: searchValue,
+                },
+              },
+            ],
+          }
+        : {}),
+
+      ...(nccList.length > 0
+        ? {
+            tenNcc: {
+              in: nccList,
+            },
+          }
+        : {}),
+
+      ...(filter?.trangThai
+        ? {
+            trangThai: filter.trangThai,
+          }
+        : {}),
+
+      ...(dateFilter
+        ? {
+            createDate: dateFilter,
+          }
+        : {}),
+    };
+
+    // =========================
+    // GET DATA + COUNT
+    // =========================
+    const [content, total] = await Promise.all([
+      this.prisma.phieuDatHangTong.findMany({
+        where,
+
+        include: {
+          phieuDatHangDetail: true,
+          phieuDeXuatDetail: true,
+
+          phieuDatHangDuyet: {
+            include: {
+              users: {
+                select: {
+                  userId: true,
+                  fullName: true,
+                },
               },
             },
           },
+
+          xntDetail: true,
         },
-        xntDetail: true,
-      },
-      orderBy: {
-        id: 'desc',
-      },
-    });
 
-    // Lấy toàn bộ user
-    const users = await this.prisma.users.findMany({
-      select: {
-        userId: true,
-        fullName: true,
-      },
-    });
+        orderBy: {
+          id: 'desc',
+        },
 
-    // Lấy các phiếu mà user hiện tại đang có lượt duyệt
-    const approveList = await this.prisma.phieuDatHangDuyet.findMany({
-      where: {
-        userId: currentUser,
-        trangThai: 'CHO_DUYET',
-      },
-      select: {
-        id: true,
-        phieuId: true,
-        capDuyet: true,
-        trangThai: true,
-      },
-    });
+        skip,
+        take: safeLimit,
+      }),
 
-    // Map để tìm theo phieuId
+      this.prisma.phieuDatHangTong.count({
+        where,
+      }),
+    ]);
+
+    // =========================
+    // GET USER NAME
+    // =========================
+    const userIds = [
+      ...new Set(
+        content
+          .map((item) => item.nguoiGui)
+          .filter((userId): userId is number => typeof userId === 'number'),
+      ),
+    ];
+
+    const users =
+      userIds.length > 0
+        ? await this.prisma.users.findMany({
+            where: {
+              userId: {
+                in: userIds,
+              },
+            },
+
+            select: {
+              userId: true,
+              fullName: true,
+            },
+          })
+        : [];
+
+    const userMap = new Map(users.map((user) => [user.userId, user]));
+
+    // =========================
+    // GET APPROVAL OF CURRENT USER
+    // =========================
+    const phieuIds = content.map((item) => item.id);
+
+    const approveList =
+      phieuIds.length > 0
+        ? await this.prisma.phieuDatHangDuyet.findMany({
+            where: {
+              userId: currentUser,
+              trangThai: 'CHO_DUYET',
+
+              phieuId: {
+                in: phieuIds,
+              },
+            },
+
+            select: {
+              id: true,
+              phieuId: true,
+              capDuyet: true,
+              trangThai: true,
+            },
+          })
+        : [];
+
     const approveMap = new Map(approveList.map((item) => [item.phieuId, item]));
 
+    // =========================
+    // FORMAT RESULT
+    // =========================
     const result = content.map((item) => {
-      const user = users.find((u) => u.userId === item.nguoiGui);
+      const user = item.nguoiGui ? userMap.get(item.nguoiGui) : undefined;
 
       const approve = approveMap.get(item.id);
 
-      const canApprove = item.trangThai === 'CHO_DUYET' && !!approve;
+      const canApprove = item.trangThai === 'CHO_DUYET' && Boolean(approve);
 
       return {
         ...item,
@@ -87,6 +304,9 @@ export class DatHangService {
     return {
       message: 'Thành công',
       content: result,
+      total,
+      page: safePage,
+      limit: safeLimit,
       date: new Date(),
     };
   }
@@ -774,6 +994,7 @@ export class DatHangService {
               ghiChuKho: item.ghiChuKho || '',
               ngayKhoDat: item.ngayKhoDat ? new Date(item.ngayKhoDat) : null,
               chuThich: item.chuThich || null,
+              canhBao: item.canhBao,
             },
           });
         }
@@ -830,8 +1051,12 @@ export class DatHangService {
               ghiChuHangHoa: item.ghiChuKho || '',
               ngayKhoDat: item.ngayKhoDat ? new Date(item.ngayKhoDat) : null,
               canhBao: item.canhBao,
-              slCoTheDat: item.canhBao,
-              tonCuoi: item.tonCuoi || 0,
+              slCoTheDat:
+                item.slCoTheDat !== '' &&
+                item.slCoTheDat != null &&
+                Number.isFinite(Number(item.slCoTheDat))
+                  ? String(item.slCoTheDat)
+                  : String(item.canhBao ?? ''),
               slKhoDat: item.slKhoDat || 0,
               slTonToiUu: item.slTonToiUu || 0,
               slBanCuoi: item.xuatBan || 0,
@@ -1039,1970 +1264,6 @@ export class DatHangService {
   }
 
   // ----- XỬ LÝ PHÊ DUYỆT ----- //
-  // async xuLyPheDuyet(
-  //   body: {
-  //     id: number;
-  //     action: 'GUI' | 'DUYET' | 'TU_CHOI';
-  //     lyDoTraLai?: string;
-  //   },
-  //   currentUser: number,
-  //   fullName: string,
-  // ) {
-  //   // ===========================
-  //   // Kiểm tra phiếu
-  //   // ===========================
-  //   const phieu = await this.prisma.phieuDatHangTong.findUnique({
-  //     where: {
-  //       id: body.id,
-  //     },
-  //   });
-
-  //   if (!phieu) {
-  //     throw new HttpException(
-  //       {
-  //         status: HttpStatus.BAD_REQUEST,
-  //         message: 'Phiếu không tồn tại',
-  //       },
-  //       HttpStatus.BAD_REQUEST,
-  //     );
-  //   }
-
-  //   // =====================================================
-  //   // GỬI DUYỆT
-  //   // =====================================================
-
-  //   if (body.action === 'GUI') {
-  //     const userGui = await this.prisma.users.findUnique({
-  //       where: {
-  //         userId: currentUser,
-  //       },
-  //       select: {
-  //         boPhanId: true,
-  //       },
-  //     });
-
-  //     const nguoiDuyet = await this.prisma.users.findMany({
-  //       where: {
-  //         boPhanId: userGui.boPhanId,
-  //         vaiTroId: 7,
-  //         status: true,
-  //       },
-  //     });
-
-  //     if (!nguoiDuyet) {
-  //       throw new BadRequestException('Không tìm thấy trưởng bộ phận');
-  //     }
-
-  //     const data = await this.prisma.$transaction(async (tx) => {
-  //       const phieu = await tx.phieuDatHangTong.update({
-  //         where: { id: body.id },
-  //         data: {
-  //           trangThai: 'CHO_DUYET',
-  //           nguoiGui: currentUser,
-  //           ngayGui: new Date(),
-  //         },
-  //       });
-
-  //       await tx.phieuDatHangDuyet.create({
-  //         data: {
-  //           phieuId: body.id,
-  //           userId: nguoiDuyet.userId,
-  //           capDuyet: 1,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //       });
-
-  //       return phieu;
-  //     });
-
-  //     await this.mailerService.sendMail({
-  //       to: nguoiDuyet.email,
-  //       subject: `Phiếu ${phieu.maPhieu} cần duyệt`,
-  //       html: `
-  //           <p>Xin chào ${nguoiDuyet.fullName},</p>
-
-  //           <p>Có một phiếu đặt hàng cần bạn duyệt.</p>
-
-  //           <table border="1" cellpadding="6">
-  //             <tr>
-  //               <td>Mã phiếu</td>
-  //               <td>${data.maPhieu}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td>Nhà cung cấp</td>
-  //               <td>${data.tenNcc}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td>Trạng thái</td>
-  //               <td>${data.trangThai}</td>
-  //             </tr>
-  //           </table>
-
-  //           <br/>
-
-  //           <a href="https://services.benthanhtsc.com/phe-duyet/${data.id}">
-  //             Xem phiếu
-  //           </a>
-  //         `,
-  //     });
-  //     this.socketGateway.notifyUser(nguoiDuyet.userId, {
-  //       type: 'NEW_APPROVAL',
-  //       phieuId: data.id,
-  //       maPhieu: data.maPhieu,
-  //     });
-
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'GỬI DUYỆT',
-  //         recordId: data.maPhieu,
-  //         description: `${fullName} chuyển duyệt phiếu số ${data.maPhieu}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-  //     return {
-  //       message: 'Đã gửi duyệt',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // DUYỆT
-  //   // =====================================================
-
-  //   if (body.action === 'DUYET') {
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //         trangThai: 'CHO_DUYET',
-  //       },
-  //     });
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     const FLOW: Record<number, { nextRole: number; nextCap: number }> = {
-  //       1: {
-  //         nextRole: 8,
-  //         nextCap: 2,
-  //       },
-  //     };
-
-  //     const next = FLOW[currentApprove.capDuyet];
-
-  //     let nextUser = null;
-
-  //     if (next) {
-  //       nextUser = await this.prisma.users.findFirst({
-  //         where: {
-  //           vaiTroId: next.nextRole,
-  //           status: true,
-  //         },
-  //       });
-  //     }
-
-  //     if (next && !nextUser) {
-  //       throw new BadRequestException('Không tìm thấy người duyệt tiếp theo');
-  //     }
-
-  //     await this.prisma.$transaction(async (tx) => {
-  //       await tx.phieuDatHangDuyet.update({
-  //         where: {
-  //           id: currentApprove.id,
-  //         },
-  //         data: {
-  //           trangThai: 'DA_DUYET',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       if (!nextUser) {
-  //         await tx.phieuDatHangTong.update({
-  //           where: {
-  //             id: body.id,
-  //           },
-  //           data: {
-  //             trangThai: 'DA_DUYET',
-  //           },
-  //         });
-
-  //         return;
-  //       }
-
-  //       await tx.phieuDatHangDuyet.create({
-  //         data: {
-  //           phieuId: body.id,
-  //           userId: nextUser.userId,
-  //           capDuyet: next.nextCap,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //       });
-  //     });
-
-  //     if (nextUser) {
-  //       await this.mailerService.sendMail({
-  //         to: nextUser.email,
-  //         subject: `Phiếu ${phieu.maPhieu} cần duyệt`,
-  //         html: `
-  //             <p>Xin chào ${nextUser.fullName},</p>
-
-  //             <p>Có một phiếu đặt hàng cần bạn duyệt.</p>
-
-  //             <table border="1" cellpadding="6">
-  //               <tr>
-  //                 <td>Mã phiếu</td>
-  //                 <td>${phieu.maPhieu}</td>
-  //               </tr>
-
-  //               <tr>
-  //                 <td>Nhà cung cấp</td>
-  //                 <td>${phieu.tenNcc}</td>
-  //               </tr>
-
-  //               <tr>
-  //                 <td>Trạng thái</td>
-  //                 <td>${nextUser ? 'CHỜ DUYỆT' : 'ĐÃ DUYỆT'}</td>
-  //               </tr>
-  //             </table>
-
-  //             <br/>
-
-  //           <a href="https://services.benthanhtsc.com/phe-duyet/${phieu.id}">
-  //               Xem phiếu
-  //             </a>
-  //           `,
-  //       });
-  //       this.socketGateway.notifyUser(nextUser.userId, {
-  //         type: 'NEW_APPROVAL',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       });
-  //     } else {
-  //       // Người duyệt cuối tự cập nhật giao diện
-  //       this.socketGateway.notifyUser(currentUser, {
-  //         type: 'APPROVED',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       });
-  //     }
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'DUYỆT',
-  //         recordId: phieu.maPhieu,
-  //         description: nextUser
-  //           ? `${fullName} đã duyệt phiếu ${phieu.maPhieu} và chuyển cho ${nextUser.fullName}`
-  //           : `${fullName} đã duyệt hoàn tất phiếu ${phieu.maPhieu}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       message: nextUser
-  //         ? 'Đã chuyển duyệt cấp tiếp theo'
-  //         : 'Đã duyệt hoàn tất',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // TỪ CHỐI
-  //   // =====================================================
-  //   if (body.action === 'TU_CHOI') {
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //         trangThai: 'CHO_DUYET',
-  //       },
-  //     });
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     await this.prisma.$transaction(async (tx) => {
-  //       // Đánh dấu phiếu cũ
-  //       await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'TRA_LAI',
-  //           lyDoTraLai: body.lyDoTraLai,
-  //         },
-  //       });
-
-  //       // Hủy duyệt
-  //       await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'TU_CHOI',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       let maGoc = phieu.maPhieu;
-
-  //       // Nếu đã có hậu tố .01, .02... thì bỏ đi
-  //       if (maGoc.includes('.')) {
-  //         maGoc = maGoc.split('.')[0];
-  //       }
-
-  //       // Tìm tất cả các phiên bản của phiếu
-  //       const phieuCuoi = await tx.phieuDatHangTong.findFirst({
-  //         where: {
-  //           maPhieu: {
-  //             startsWith: maGoc,
-  //           },
-  //         },
-  //         orderBy: {
-  //           id: 'desc',
-  //         },
-  //       });
-
-  //       let lan = 1;
-
-  //       if (phieuCuoi?.maPhieu.includes('.')) {
-  //         const soLan = Number(phieuCuoi.maPhieu.split('.')[1]);
-
-  //         if (!Number.isNaN(soLan)) {
-  //           lan = soLan + 1;
-  //         }
-  //       }
-
-  //       const maPhieuMoi = `${maGoc}.${String(lan).padStart(2, '0')}`;
-
-  //       // Tạo phiếu mới
-  //       const newPhieu = await tx.phieuDatHangTong.create({
-  //         data: {
-  //           maPhieu: maPhieuMoi,
-  //           tenNcc: phieu.tenNcc,
-  //           congTy: phieu.congTy,
-  //           diaChi: phieu.diaChi,
-  //           mst: phieu.mst,
-  //           ghiChuHopDong: phieu.ghiChuHopDong,
-  //           fromDate: phieu.fromDate,
-  //           toDate: phieu.toDate,
-  //           // phieuDatHangNhap: phieu.phieuDatHangNhap,
-  //           nguoiGui: phieu.nguoiGui,
-  //           phieuGocId: phieu.id,
-  //           trangThai: 'NHAP',
-  //           createDate: phieu.createDate,
-  //           modifiedDate: new Date(),
-  //         },
-  //       });
-
-  //       // Copy chi tiết
-  //       const phieuDatHangDetail = await tx.phieuDatHangDetail.findMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //       });
-
-  //       await tx.phieuDatHangDetail.createMany({
-  //         data: phieuDatHangDetail.map((item) => ({
-  //           phieuId: newPhieu.id,
-  //           maHang: item.maHang,
-  //           tenSp: item.tenSp,
-  //           dvt: item.dvt,
-  //           donGia: item.donGia,
-  //           giamGia: item.giamGia,
-  //           thueSuat: item.thueSuat,
-  //           soLuong: item.soLuong,
-  //           soLuongPGDDuyet: null,
-  //           soLuongGDDuyet: null,
-  //           giaBan: item.giaBan,
-  //           ghiChuHangHoa: item.ghiChuHangHoa,
-  //           canhBao: item.canhBao,
-  //           slCoTheDat: item.slCoTheDat,
-  //           tonCuoi: item.tonCuoi,
-  //           slKhoDat: item.slKhoDat,
-  //           slTonToiUu: item.slTonToiUu,
-  //           slBanCuoi: item.slBanCuoi,
-  //           slNhapNccCuoi: item.slNhapNccCuoi,
-  //           ngayKhoDat: item.ngayKhoDat,
-  //         })),
-  //       });
-
-  //       // Copy chi tiết
-  //       const phieuDeXuatDetail = await tx.phieuDeXuatDetail.findMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //       });
-
-  //       await tx.phieuDeXuatDetail.createMany({
-  //         data: phieuDeXuatDetail.map((item) => ({
-  //           phieuId: newPhieu.id,
-  //           chiNhanh: item.chiNhanh,
-  //           maHang: item.maHang,
-  //           tenNhaCungCap: item.tenNhaCungCap,
-  //           tenHang: item.tenHang,
-  //           nhapChuyen: item.nhapChuyen,
-  //           nhapNcc: item.nhapNcc,
-  //           xuatBan: item.xuatBan,
-  //           tonCuoi: item.tonCuoi,
-  //           slKhoDat: item.slKhoDat,
-  //           giaVon: item.giaVon,
-  //           giaBan: item.giaBan,
-  //           canhBao: item.canhBao,
-  //           ghiChuKho: item.ghiChuKho,
-  //           thuMuaNhap: item.thuMuaNhap,
-  //           ngayKhoDat: item.ngayKhoDat,
-  //           chuThich: item.chuThich,
-  //           phieuDatHangNhap: item.phieuDatHangNhap,
-  //         })),
-  //       });
-
-  //       this.socketGateway.notifyUser(phieu.nguoiGui, {
-  //         type: 'REJECT',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //         lyDoTraLai: body.lyDoTraLai,
-  //       });
-  //     });
-
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'TỪ CHỐI',
-  //         recordId: phieu.maPhieu,
-  //         description: `${fullName} từ chối phiếu ${phieu.maPhieu}. Lý do: ${body.lyDoTraLai}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       message: 'Đã trả lại phiếu',
-  //     };
-  //   }
-  // }
-  // async xuLyPheDuyet(
-  //   body: {
-  //     id: number;
-  //     action: 'GUI' | 'DUYET' | 'TU_CHOI';
-  //     lyDoTraLai?: string;
-  //   },
-  //   currentUser: number,
-  //   fullName: string,
-  // ) {
-  //   // =====================================================
-  //   // KIỂM TRA PHIẾU
-  //   // =====================================================
-
-  //   const phieu = await this.prisma.phieuDatHangTong.findUnique({
-  //     where: {
-  //       id: body.id,
-  //     },
-  //   });
-
-  //   if (!phieu) {
-  //     throw new HttpException(
-  //       {
-  //         status: HttpStatus.BAD_REQUEST,
-  //         message: 'Phiếu không tồn tại',
-  //       },
-  //       HttpStatus.BAD_REQUEST,
-  //     );
-  //   }
-
-  //   // =====================================================
-  //   // GỬI DUYỆT
-  //   // =====================================================
-
-  //   if (body.action === 'GUI') {
-  //     // ---------------------------------------------------
-  //     // Lấy thông tin người gửi
-  //     // ---------------------------------------------------
-
-  //     const userGui = await this.prisma.users.findUnique({
-  //       where: {
-  //         userId: currentUser,
-  //       },
-  //       select: {
-  //         userId: true,
-  //         boPhanId: true,
-  //         fullName: true,
-  //       },
-  //     });
-
-  //     if (!userGui) {
-  //       throw new BadRequestException('Không tìm thấy người gửi');
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // Lấy TẤT CẢ người duyệt cấp 1
-  //     // ---------------------------------------------------
-
-  //     const nguoiDuyet = await this.prisma.users.findMany({
-  //       where: {
-  //         boPhanId: userGui.boPhanId,
-  //         vaiTroId: 7,
-  //         status: true,
-  //       },
-  //       select: {
-  //         userId: true,
-  //         fullName: true,
-  //         email: true,
-  //       },
-  //     });
-
-  //     if (nguoiDuyet.length === 0) {
-  //       throw new BadRequestException('Không tìm thấy người duyệt cấp 1');
-  //     }
-
-  //     // ===================================================
-  //     // TRANSACTION
-  //     // ===================================================
-
-  //     const data = await this.prisma.$transaction(async (tx) => {
-  //       // -------------------------------------------------
-  //       // Cập nhật phiếu
-  //       // -------------------------------------------------
-
-  //       const phieuUpdate = await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'CHO_DUYET',
-  //           nguoiGui: currentUser,
-  //           ngayGui: new Date(),
-  //         },
-  //       });
-
-  //       // -------------------------------------------------
-  //       // Tạo lượt duyệt cho TẤT CẢ người cấp 1
-  //       // -------------------------------------------------
-
-  //       await tx.phieuDatHangDuyet.createMany({
-  //         data: nguoiDuyet.map((user) => ({
-  //           phieuId: body.id,
-  //           userId: user.userId,
-  //           capDuyet: 1,
-  //           trangThai: 'CHO_DUYET',
-  //         })),
-  //       });
-
-  //       return phieuUpdate;
-  //     });
-
-  //     // ===================================================
-  //     // GỬI MAIL CHO TẤT CẢ NGƯỜI CẤP 1
-  //     // ===================================================
-
-  //     for (const user of nguoiDuyet) {
-  //       await this.mailerService.sendMail({
-  //         to: user.email,
-  //         subject: `Phiếu ${data.maPhieu} cần duyệt`,
-  //         html: `
-  //         <p>Xin chào ${user.fullName},</p>
-
-  //         <p>Có một phiếu đặt hàng cần bạn duyệt.</p>
-
-  //         <table border="1" cellpadding="6">
-  //           <tr>
-  //             <td>Mã phiếu</td>
-  //             <td>${data.maPhieu}</td>
-  //           </tr>
-
-  //           <tr>
-  //             <td>Nhà cung cấp</td>
-  //             <td>${data.tenNcc}</td>
-  //           </tr>
-
-  //           <tr>
-  //             <td>Trạng thái</td>
-  //             <td>CHỜ DUYỆT</td>
-  //           </tr>
-  //         </table>
-
-  //         <br/>
-
-  //         <a href="https://services.benthanhtsc.com/phe-duyet/${data.id}">
-  //           Xem phiếu
-  //         </a>
-  //       `,
-  //       });
-
-  //       // -------------------------------------------------
-  //       // Socket
-  //       // -------------------------------------------------
-
-  //       this.socketGateway.notifyUser(user.userId, {
-  //         type: 'NEW_APPROVAL',
-  //         phieuId: data.id,
-  //         maPhieu: data.maPhieu,
-  //       });
-  //     }
-
-  //     // ===================================================
-  //     // HISTORY
-  //     // ===================================================
-
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'GỬI DUYỆT',
-  //         recordId: data.maPhieu,
-  //         description: `${fullName} chuyển duyệt phiếu số ${data.maPhieu}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       status: 'SUCCESS',
-  //       message: 'Đã gửi duyệt',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // DUYỆT
-  //   // =====================================================
-
-  //   if (body.action === 'DUYET') {
-  //     // ---------------------------------------------------
-  //     // Tìm lượt duyệt của user hiện tại
-  //     // ---------------------------------------------------
-
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //       },
-  //       orderBy: {
-  //         capDuyet: 'desc',
-  //       },
-  //     });
-
-  //     // ---------------------------------------------------
-  //     // Không có quyền
-  //     // ---------------------------------------------------
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // User này đã duyệt
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai === 'DA_DUYET') {
-  //       return {
-  //         status: 'DA_DUYET',
-  //         canApprove: false,
-  //         message: 'Bạn đã duyệt phiếu này',
-  //       };
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // User này bị mất quyền do người cùng cấp duyệt trước
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai === 'MAT_LUOC') {
-  //       return {
-  //         status: 'DA_DUYET',
-  //         canApprove: false,
-  //         message: 'Phiếu này đã được người khác duyệt',
-  //       };
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // Không phải CHO_DUYET
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai !== 'CHO_DUYET') {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     // ===================================================
-  //     // FLOW
-  //     // ===================================================
-
-  //     const FLOW: Record<
-  //       number,
-  //       {
-  //         nextRole: number;
-  //         nextCap: number;
-  //       }
-  //     > = {
-  //       1: {
-  //         nextRole: 8,
-  //         nextCap: 2,
-  //       },
-  //     };
-
-  //     const next = FLOW[currentApprove.capDuyet];
-
-  //     let nextUsers: {
-  //       userId: number;
-  //       fullName: string;
-  //       email: string;
-  //     }[] = [];
-
-  //     // ===================================================
-  //     // LẤY TẤT CẢ NGƯỜI DUYỆT CẤP TIẾP THEO
-  //     // ===================================================
-
-  //     if (next) {
-  //       nextUsers = await this.prisma.users.findMany({
-  //         where: {
-  //           vaiTroId: next.nextRole,
-  //           status: true,
-  //         },
-  //         select: {
-  //           userId: true,
-  //           fullName: true,
-  //           email: true,
-  //         },
-  //       });
-
-  //       if (nextUsers.length === 0) {
-  //         throw new BadRequestException(
-  //           'Không tìm thấy người duyệt cấp tiếp theo',
-  //         );
-  //       }
-  //     }
-
-  //     // ===================================================
-  //     // TRANSACTION
-  //     // ===================================================
-
-  //     let daDuyet = false;
-
-  //     await this.prisma.$transaction(async (tx) => {
-  //       // =================================================
-  //       // QUAN TRỌNG
-  //       //
-  //       // Chỉ người nào update được record CHO_DUYET
-  //       // mới được xem là người bấm trước.
-  //       // =================================================
-
-  //       const result = await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           id: currentApprove.id,
-  //           phieuId: body.id,
-  //           userId: currentUser,
-  //           capDuyet: currentApprove.capDuyet,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'DA_DUYET',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Người khác đã duyệt trước
-  //       // =================================================
-
-  //       if (result.count === 0) {
-  //         throw new ForbiddenException(
-  //           'Phiếu này đã được người khác duyệt trước',
-  //         );
-  //       }
-
-  //       daDuyet = true;
-
-  //       // =================================================
-  //       // Những người CÙNG CẤP còn lại
-  //       // => mất quyền duyệt
-  //       // =================================================
-
-  //       await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //           capDuyet: currentApprove.capDuyet,
-  //           trangThai: 'CHO_DUYET',
-  //           userId: {
-  //             not: currentUser,
-  //           },
-  //         },
-  //         data: {
-  //           trangThai: 'MAT_LUOC',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // CẤP TIẾP THEO
-  //       // =================================================
-
-  //       if (next && nextUsers.length > 0) {
-  //         // ------------------------------------------------
-  //         // Kiểm tra cấp tiếp theo đã tồn tại chưa
-  //         // ------------------------------------------------
-
-  //         const existingNext = await tx.phieuDatHangDuyet.findFirst({
-  //           where: {
-  //             phieuId: body.id,
-  //             capDuyet: next.nextCap,
-  //           },
-  //         });
-
-  //         // ------------------------------------------------
-  //         // Chỉ tạo nếu chưa tồn tại
-  //         // ------------------------------------------------
-
-  //         if (!existingNext) {
-  //           await tx.phieuDatHangDuyet.createMany({
-  //             data: nextUsers.map((user) => ({
-  //               phieuId: body.id,
-  //               userId: user.userId,
-  //               capDuyet: next.nextCap,
-  //               trangThai: 'CHO_DUYET',
-  //             })),
-  //           });
-  //         }
-
-  //         return;
-  //       }
-
-  //       // =================================================
-  //       // Không còn cấp tiếp theo
-  //       // => HOÀN TẤT
-  //       // =================================================
-
-  //       await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'DA_DUYET',
-  //         },
-  //       });
-  //     });
-
-  //     // ===================================================
-  //     // Không thành công
-  //     // ===================================================
-
-  //     if (!daDuyet) {
-  //       throw new ForbiddenException(
-  //         'Phiếu này đã được người khác duyệt trước',
-  //       );
-  //     }
-
-  //     // ===================================================
-  //     // GỬI MAIL CẤP TIẾP THEO
-  //     // ===================================================
-
-  //     if (nextUsers.length > 0) {
-  //       for (const nextUser of nextUsers) {
-  //         await this.mailerService.sendMail({
-  //           to: nextUser.email,
-  //           subject: `Phiếu ${phieu.maPhieu} cần duyệt`,
-  //           html: `
-  //           <p>Xin chào ${nextUser.fullName},</p>
-
-  //           <p>Có một phiếu đặt hàng cần bạn duyệt.</p>
-
-  //           <table border="1" cellpadding="6">
-  //             <tr>
-  //               <td>Mã phiếu</td>
-  //               <td>${phieu.maPhieu}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td>Nhà cung cấp</td>
-  //               <td>${phieu.tenNcc}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td>Trạng thái</td>
-  //               <td>CHỜ DUYỆT</td>
-  //             </tr>
-  //           </table>
-
-  //           <br/>
-
-  //           <a href="https://services.benthanhtsc.com/phe-duyet/${phieu.id}">
-  //             Xem phiếu
-  //           </a>
-  //         `,
-  //         });
-
-  //         this.socketGateway.notifyUser(nextUser.userId, {
-  //           type: 'NEW_APPROVAL',
-  //           phieuId: phieu.id,
-  //           maPhieu: phieu.maPhieu,
-  //         });
-  //       }
-  //     } else {
-  //       // -------------------------------------------------
-  //       // Duyệt hoàn tất
-  //       // -------------------------------------------------
-
-  //       this.socketGateway.notifyUser(currentUser, {
-  //         type: 'APPROVED',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       });
-  //     }
-
-  //     // ===================================================
-  //     // HISTORY
-  //     // ===================================================
-
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'DUYỆT',
-  //         recordId: phieu.maPhieu,
-  //         description:
-  //           nextUsers.length > 0
-  //             ? `${fullName} đã duyệt phiếu ${phieu.maPhieu} và chuyển sang cấp ${next.nextCap}`
-  //             : `${fullName} đã duyệt hoàn tất phiếu ${phieu.maPhieu}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       status: 'SUCCESS',
-  //       message:
-  //         nextUsers.length > 0
-  //           ? 'Đã duyệt và chuyển sang cấp tiếp theo'
-  //           : 'Đã duyệt hoàn tất',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // TỪ CHỐI
-  //   // =====================================================
-
-  //   if (body.action === 'TU_CHOI') {
-  //     // ---------------------------------------------------
-  //     // Tìm lượt duyệt của user
-  //     // ---------------------------------------------------
-
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //       },
-  //       orderBy: {
-  //         capDuyet: 'desc',
-  //       },
-  //     });
-
-  //     // ---------------------------------------------------
-  //     // Không có quyền
-  //     // ---------------------------------------------------
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // Đã duyệt
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai === 'DA_DUYET') {
-  //       return {
-  //         status: 'DA_DUYET',
-  //         canApprove: false,
-  //         message: `Phiếu này đã được duyệt`,
-  //       };
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // Đã từ chối / người khác đã duyệt
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai === 'TU_CHOI') {
-  //       return {
-  //         status: 'TU_CHOI',
-  //         canApprove: false,
-  //         message: 'Phiếu này đã được xử lý',
-  //       };
-  //     }
-
-  //     // ---------------------------------------------------
-  //     // Không còn chờ duyệt
-  //     // ---------------------------------------------------
-
-  //     if (currentApprove.trangThai !== 'CHO_DUYET') {
-  //       throw new ForbiddenException('Bạn không có quyền duyệt phiếu này');
-  //     }
-
-  //     // ===================================================
-  //     // TRANSACTION TỪ CHỐI
-  //     // ===================================================
-
-  //     let newPhieu: any;
-
-  //     await this.prisma.$transaction(async (tx) => {
-  //       // =================================================
-  //       // Quan trọng:
-  //       // chỉ user còn CHO_DUYET mới được từ chối
-  //       // =================================================
-
-  //       const result = await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           id: currentApprove.id,
-  //           phieuId: body.id,
-  //           userId: currentUser,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'TU_CHOI',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       if (result.count === 0) {
-  //         throw new ForbiddenException(
-  //           'Phiếu này đã được người khác xử lý trước',
-  //         );
-  //       }
-
-  //       // =================================================
-  //       // Cập nhật phiếu
-  //       // =================================================
-
-  //       await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'TRA_LAI',
-  //           lyDoTraLai: body.lyDoTraLai,
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Các user cùng cấp còn lại
-  //       // => mất quyền xử lý
-  //       // =================================================
-
-  //       await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //           capDuyet: currentApprove.capDuyet,
-  //           trangThai: 'CHO_DUYET',
-  //           userId: {
-  //             not: currentUser,
-  //           },
-  //         },
-  //         data: {
-  //           trangThai: 'MAT_LUOC',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Tìm mã gốc
-  //       // =================================================
-
-  //       let maGoc = phieu.maPhieu;
-
-  //       if (maGoc.includes('.')) {
-  //         maGoc = maGoc.split('.')[0];
-  //       }
-
-  //       // =================================================
-  //       // Tìm phiên bản cuối
-  //       // =================================================
-
-  //       const phieuCuoi = await tx.phieuDatHangTong.findFirst({
-  //         where: {
-  //           maPhieu: {
-  //             startsWith: maGoc,
-  //           },
-  //         },
-  //         orderBy: {
-  //           id: 'desc',
-  //         },
-  //       });
-
-  //       let lan = 1;
-
-  //       if (phieuCuoi?.maPhieu.includes('.')) {
-  //         const parts = phieuCuoi.maPhieu.split('.');
-  //         const soLan = Number(parts[1]);
-
-  //         if (!Number.isNaN(soLan)) {
-  //           lan = soLan + 1;
-  //         }
-  //       }
-
-  //       const maPhieuMoi = `${maGoc}.${String(lan).padStart(2, '0')}`;
-
-  //       // =================================================
-  //       // Tạo phiếu mới
-  //       // =================================================
-
-  //       newPhieu = await tx.phieuDatHangTong.create({
-  //         data: {
-  //           maPhieu: maPhieuMoi,
-  //           tenNcc: phieu.tenNcc,
-  //           congTy: phieu.congTy,
-  //           diaChi: phieu.diaChi,
-  //           mst: phieu.mst,
-  //           ghiChuHopDong: phieu.ghiChuHopDong,
-  //           fromDate: phieu.fromDate,
-  //           toDate: phieu.toDate,
-  //           nguoiGui: phieu.nguoiGui,
-  //           phieuGocId: phieu.id,
-  //           trangThai: 'NHAP',
-  //           createDate: phieu.createDate,
-  //           modifiedDate: new Date(),
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Copy phieuDatHangDetail
-  //       // =================================================
-
-  //       // const phieuDatHangDetail = await tx.phieuDatHangDetail.findMany({
-  //       //   where: {
-  //       //     phieuId: body.id,
-  //       //   },
-  //       // });
-
-  //       // if (phieuDatHangDetail.length > 0) {
-  //       //   await tx.phieuDatHangDetail.createMany({
-  //       //     data: phieuDatHangDetail.map((item) => ({
-  //       //       phieuId: newPhieu.id,
-  //       //       maHang: item.maHang,
-  //       //       tenSp: item.tenSp,
-  //       //       dvt: item.dvt,
-  //       //       donGia: item.donGia,
-  //       //       giamGia: item.giamGia,
-  //       //       thueSuat: item.thueSuat,
-  //       //       soLuong: item.soLuong,
-  //       //       soLuongPGDDuyet: null,
-  //       //       soLuongGDDuyet: null,
-  //       //       giaBan: item.giaBan,
-  //       //       ghiChuHangHoa: item.ghiChuHangHoa,
-  //       //       canhBao: item.canhBao,
-  //       //       slCoTheDat: item.slCoTheDat,
-  //       //       tonCuoi: item.tonCuoi,
-  //       //       slKhoDat: item.slKhoDat,
-  //       //       slTonToiUu: item.slTonToiUu,
-  //       //       slBanCuoi: item.slBanCuoi,
-  //       //       slNhapNccCuoi: item.slNhapNccCuoi,
-  //       //       ngayKhoDat: item.ngayKhoDat,
-  //       //     })),
-  //       //   });
-  //       // }
-
-  //       // // =================================================
-  //       // // Copy phieuDeXuatDetail
-  //       // // =================================================
-
-  //       // const phieuDeXuatDetail = await tx.phieuDeXuatDetail.findMany({
-  //       //   where: {
-  //       //     phieuId: body.id,
-  //       //   },
-  //       // });
-
-  //       // if (phieuDeXuatDetail.length > 0) {
-  //       //   await tx.phieuDeXuatDetail.createMany({
-  //       //     data: phieuDeXuatDetail.map((item) => ({
-  //       //       phieuId: newPhieu.id,
-  //       //       chiNhanh: item.chiNhanh,
-  //       //       maHang: item.maHang,
-  //       //       tenNhaCungCap: item.tenNhaCungCap,
-  //       //       tenHang: item.tenHang,
-  //       //       nhapChuyen: item.nhapChuyen,
-  //       //       nhapNcc: item.nhapNcc,
-  //       //       xuatBan: item.xuatBan,
-  //       //       tonCuoi: item.tonCuoi,
-  //       //       slKhoDat: item.slKhoDat,
-  //       //       giaVon: item.giaVon,
-  //       //       giaBan: item.giaBan,
-  //       //       canhBao: item.canhBao,
-  //       //       ghiChuKho: item.ghiChuKho,
-  //       //       thuMuaNhap: item.thuMuaNhap,
-  //       //       ngayKhoDat: item.ngayKhoDat,
-  //       //       chuThich: item.chuThich,
-  //       //       phieuDatHangNhap: item.phieuDatHangNhap,
-  //       //     })),
-  //       //   });
-  //       // }
-
-  //       // const xntDetail = await tx.xntDetail.findMany({
-  //       //   where: {
-  //       //     phieuId: body.id,
-  //       //   },
-  //       // });
-
-  //       // if (xntDetail.length > 0) {
-  //       //   await tx.xntDetail.createMany({
-  //       //     data: xntDetail.map((item) => ({
-  //       //       phieuId: newPhieu.id,
-  //       //       chiNhanh: item.chiNhanh,
-  //       //       maHang: item.maHang,
-  //       //       tenNhaCungCap: item.tenNhaCungCap,
-
-  //       //       nhapChuyen: item.nhapChuyen,
-  //       //       slTonToiUu: item.slTonToiUu,
-  //       //       xuatBan: item.xuatBan,
-  //       //       tonCuoi: item.tonCuoi,
-
-  //       //       canhBao: item.canhBao,
-  //       //     })),
-  //       //   });
-  //       // }
-  //       // =================================================
-  //       // Chuyển phieuDatHangDetail sang phiếu mới
-  //       // =================================================
-
-  //       await tx.phieuDatHangDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: newPhieu.id,
-
-  //           // reset số lượng duyệt nếu cần
-  //           soLuongPGDDuyet: null,
-  //           soLuongGDDuyet: null,
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Chuyển phieuDeXuatDetail sang phiếu mới
-  //       // =================================================
-
-  //       await tx.phieuDeXuatDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: newPhieu.id,
-  //         },
-  //       });
-
-  //       // =================================================
-  //       // Chuyển xntDetail sang phiếu mới
-  //       // =================================================
-
-  //       await tx.xntDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: newPhieu.id,
-  //         },
-  //       });
-  //       // =================================================
-  //       // Thông báo người gửi
-  //       // =================================================
-
-  //       if (phieu.nguoiGui) {
-  //         this.socketGateway.notifyUser(phieu.nguoiGui, {
-  //           type: 'REJECT',
-  //           phieuId: phieu.id,
-  //           maPhieu: phieu.maPhieu,
-  //           newPhieuId: newPhieu.id,
-  //           newMaPhieu: newPhieu.maPhieu,
-  //           lyDoTraLai: body.lyDoTraLai,
-  //         });
-  //       }
-  //     });
-
-  //     // ===================================================
-  //     // HISTORY
-  //     // ===================================================
-
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'TỪ CHỐI',
-  //         recordId: phieu.maPhieu,
-  //         description:
-  //           `${fullName} từ chối phiếu ${phieu.maPhieu}. ` +
-  //           `Lý do: ${body.lyDoTraLai}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       status: 'TU_CHOI',
-  //       message: 'Đã trả lại phiếu',
-  //       newPhieuId: newPhieu?.id,
-  //       newMaPhieu: newPhieu?.maPhieu,
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // ACTION KHÔNG HỢP LỆ
-  //   // =====================================================
-
-  //   throw new BadRequestException('Thao tác phê duyệt không hợp lệ');
-  // }
-  // async xuLyPheDuyet(
-  //   body: {
-  //     id: number;
-  //     action: 'GUI' | 'DUYET' | 'TU_CHOI';
-  //     lyDoTraLai?: string;
-  //   },
-  //   currentUser: number,
-  //   fullName: string,
-  // ) {
-  //   // =====================================================
-  //   // KIỂM TRA PHIẾU
-  //   // =====================================================
-  //   const phieu = await this.prisma.phieuDatHangTong.findUnique({
-  //     where: {
-  //       id: body.id,
-  //     },
-  //   });
-
-  //   if (!phieu) {
-  //     throw new BadRequestException('Phiếu không tồn tại');
-  //   }
-
-  //   // =====================================================
-  //   // 1. GỬI DUYỆT
-  //   // =====================================================
-  //   if (body.action === 'GUI') {
-  //     // Chỉ phiếu NHAP hoặc TRA_LAI mới được gửi
-  //     if (!['NHAP', 'TRA_LAI'].includes(phieu.trangThai)) {
-  //       throw new BadRequestException('Phiếu này không thể gửi duyệt');
-  //     }
-
-  //     // ===================================================
-  //     // Kiểm tra người gửi
-  //     // ===================================================
-  //     const userGui = await this.prisma.users.findUnique({
-  //       where: {
-  //         userId: currentUser,
-  //       },
-  //       select: {
-  //         userId: true,
-  //         boPhanId: true,
-  //         fullName: true,
-  //         managerId: true,
-  //       },
-  //     });
-
-  //     if (!userGui) {
-  //       throw new BadRequestException('Không tìm thấy người gửi');
-  //     }
-  //     if (!userGui.managerId) {
-  //       throw new BadRequestException(
-  //         'Người gửi chưa được cấu hình người quản lý',
-  //       );
-  //     }
-  //     // ===================================================
-  //     // TÌM NGƯỜI DUYỆT CẤP 1
-  //     //
-  //     // Hiện tại ví dụ:
-  //     // vaiTroId = 7
-  //     //
-  //     // Sau này nếu dùng managerId thì thay logic này.
-  //     // ===================================================
-  //     const nguoiDuyet = await this.prisma.users.findFirst({
-  //       where: {
-  //         vaiTroId: 7,
-  //         status: true,
-  //       },
-  //       select: {
-  //         userId: true,
-  //         fullName: true,
-  //         email: true,
-  //         managerId: true,
-  //         status: true,
-  //       },
-  //     });
-
-  //     if (!nguoiDuyet || !nguoiDuyet.status) {
-  //       throw new BadRequestException('Không tìm thấy người quản lý trực tiếp');
-  //     }
-
-  //     // ===================================================
-  //     // CẬP NHẬT PHIẾU + TẠO LƯỢT DUYỆT
-  //     // ===================================================
-  //     const data = await this.prisma.$transaction(async (tx) => {
-  //       // tránh gửi duyệt 2 lần
-  //       const existingApprove = await tx.phieuDatHangDuyet.findFirst({
-  //         where: {
-  //           phieuId: body.id,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //       });
-
-  //       if (existingApprove) {
-  //         throw new BadRequestException('Phiếu đang trong quá trình duyệt');
-  //       }
-
-  //       const updatedPhieu = await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'CHO_DUYET',
-  //           nguoiGui: currentUser,
-  //           ngayGui: new Date(),
-  //           lyDoTraLai: null,
-  //         },
-  //       });
-
-  //       await tx.phieuDatHangDuyet.create({
-  //         data: {
-  //           phieuId: body.id,
-  //           userId: nguoiDuyet.userId,
-  //           capDuyet: 1,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //       });
-
-  //       return updatedPhieu;
-  //     });
-
-  //     // ===================================================
-  //     // EMAIL
-  //     // ===================================================
-  //     if (nguoiDuyet.email) {
-  //       await this.mailerService.sendMail({
-  //         to: nguoiDuyet.email,
-  //         subject: `Phiếu ${data.maPhieu} cần duyệt`,
-  //         html: `
-  //         <p>Xin chào ${nguoiDuyet.fullName},</p>
-
-  //         <p>Có một phiếu đặt hàng cần bạn duyệt.</p>
-
-  //         <table
-  //           border="1"
-  //           cellpadding="6"
-  //           cellspacing="0"
-  //         >
-  //           <tr>
-  //             <td><b>Mã phiếu</b></td>
-  //             <td>${data.maPhieu}</td>
-  //           </tr>
-
-  //           <tr>
-  //             <td><b>Nhà cung cấp</b></td>
-  //             <td>${data.tenNcc}</td>
-  //           </tr>
-
-  //           <tr>
-  //             <td><b>Người gửi</b></td>
-  //             <td>${fullName}</td>
-  //           </tr>
-  //         </table>
-
-  //         <br />
-
-  //         <a
-  //           href="https://services.benthanhtsc.com/phe-duyet/${data.id}"
-  //         >
-  //           Xem phiếu
-  //         </a>
-  //       `,
-  //       });
-  //     }
-
-  //     // ===================================================
-  //     // SOCKET
-  //     // ===================================================
-  //     this.socketGateway.notifyUser(nguoiDuyet.userId, {
-  //       type: 'NEW_APPROVAL',
-  //       phieuId: data.id,
-  //       maPhieu: data.maPhieu,
-  //     });
-
-  //     // ===================================================
-  //     // HISTORY
-  //     // ===================================================
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'GỬI DUYỆT',
-  //         recordId: data.maPhieu,
-  //         description:
-  //           `${fullName} chuyển duyệt phiếu ${data.maPhieu} ` +
-  //           `cho ${nguoiDuyet.fullName}`,
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       message: 'Đã gửi duyệt',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // 2. DUYỆT
-  //   // =====================================================
-  //   if (body.action === 'DUYET') {
-  //     // ===================================================
-  //     // Kiểm tra đúng lượt của user hiện tại
-  //     // ===================================================
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //         trangThai: 'CHO_DUYET',
-  //       },
-  //     });
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException(
-  //         'Bạn không có quyền duyệt phiếu này hoặc phiếu đã được xử lý',
-  //       );
-  //     }
-
-  //     // ===================================================
-  //     // FLOW DUYỆT
-  //     //
-  //     // cap 1 -> role 8 -> cap 2
-  //     // cap 2 -> hoàn tất
-  //     //
-  //     // Ví dụ:
-  //     // cấp 1 = PGĐ
-  //     // cấp 2 = GĐ
-  //     // ===================================================
-  //     const FLOW: Record<
-  //       number,
-  //       {
-  //         nextRole: number;
-  //         nextCap: number;
-  //       }
-  //     > = {
-  //       1: {
-  //         nextRole: 8,
-  //         nextCap: 2,
-  //       },
-  //     };
-
-  //     const next = FLOW[currentApprove.capDuyet];
-
-  //     let nextUser: {
-  //       userId: number;
-  //       fullName: string | null;
-  //       email: string | null;
-  //     } | null = null;
-
-  //     // ===================================================
-  //     // Tìm người duyệt tiếp theo nếu còn cấp
-  //     // ===================================================
-  //     if (next) {
-  //       nextUser = await this.prisma.users.findFirst({
-  //         where: {
-  //           vaiTroId: next.nextRole,
-  //           status: true,
-  //         },
-  //         select: {
-  //           userId: true,
-  //           fullName: true,
-  //           email: true,
-  //         },
-  //       });
-
-  //       if (!nextUser) {
-  //         throw new BadRequestException('Không tìm thấy người duyệt tiếp theo');
-  //       }
-  //     }
-
-  //     // ===================================================
-  //     // TRANSACTION DUYỆT
-  //     // ===================================================
-  //     await this.prisma.$transaction(async (tx) => {
-  //       // khóa lượt hiện tại
-  //       const updateResult = await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           id: currentApprove.id,
-  //           phieuId: body.id,
-  //           userId: currentUser,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'DA_DUYET',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       if (updateResult.count === 0) {
-  //         throw new ForbiddenException('Phiếu này đã được xử lý trước');
-  //       }
-
-  //       // =================================================
-  //       // HẾT CẤP DUYỆT
-  //       // =================================================
-  //       if (!nextUser) {
-  //         await tx.phieuDatHangTong.update({
-  //           where: {
-  //             id: body.id,
-  //           },
-  //           data: {
-  //             trangThai: 'DA_DUYET',
-  //           },
-  //         });
-
-  //         return;
-  //       }
-
-  //       // =================================================
-  //       // TẠO LƯỢT DUYỆT CẤP TIẾP THEO
-  //       // =================================================
-  //       await tx.phieuDatHangDuyet.create({
-  //         data: {
-  //           phieuId: body.id,
-  //           userId: nextUser.userId,
-  //           capDuyet: next!.nextCap,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //       });
-  //     });
-
-  //     // ===================================================
-  //     // EMAIL CẤP TIẾP THEO
-  //     // ===================================================
-  //     if (nextUser) {
-  //       if (nextUser.email) {
-  //         await this.mailerService.sendMail({
-  //           to: nextUser.email,
-
-  //           subject: `Phiếu ${phieu.maPhieu} cần duyệt`,
-
-  //           html: `
-  //           <p>Xin chào ${nextUser.fullName},</p>
-
-  //           <p>
-  //             Phiếu đặt hàng
-  //             <b>${phieu.maPhieu}</b>
-  //             đang chờ bạn duyệt.
-  //           </p>
-
-  //           <table
-  //             border="1"
-  //             cellpadding="6"
-  //             cellspacing="0"
-  //           >
-  //             <tr>
-  //               <td><b>Mã phiếu</b></td>
-  //               <td>${phieu.maPhieu}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td><b>Nhà cung cấp</b></td>
-  //               <td>${phieu.tenNcc}</td>
-  //             </tr>
-
-  //             <tr>
-  //               <td><b>Người vừa duyệt</b></td>
-  //               <td>${fullName}</td>
-  //             </tr>
-  //           </table>
-
-  //           <br />
-
-  //           <a
-  //             href="https://services.benthanhtsc.com/phe-duyet/${phieu.id}"
-  //           >
-  //             Xem phiếu
-  //           </a>
-  //         `,
-  //         });
-  //       }
-
-  //       this.socketGateway.notifyUser(nextUser.userId, {
-  //         type: 'NEW_APPROVAL',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       });
-  //     } else {
-  //       // người cuối vừa duyệt xong
-  //       this.socketGateway.notifyUser(currentUser, {
-  //         type: 'APPROVED',
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       });
-  //     }
-
-  //     // ===================================================
-  //     // HISTORY
-  //     // ===================================================
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'DUYỆT',
-  //         recordId: phieu.maPhieu,
-
-  //         description: nextUser
-  //           ? `${fullName} đã duyệt phiếu ${phieu.maPhieu} và chuyển cho ${nextUser.fullName}`
-  //           : `${fullName} đã duyệt hoàn tất phiếu ${phieu.maPhieu}`,
-
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       message: nextUser
-  //         ? 'Đã duyệt và chuyển cấp tiếp theo'
-  //         : 'Đã duyệt hoàn tất',
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // 3. TỪ CHỐI / TRẢ LẠI
-  //   // =====================================================
-  //   if (body.action === 'TU_CHOI') {
-  //     if (!body.lyDoTraLai?.trim()) {
-  //       throw new BadRequestException('Vui lòng nhập lý do trả lại');
-  //     }
-
-  //     // =====================================================
-  //     // KIỂM TRA ĐÚNG NGƯỜI ĐANG CÓ QUYỀN TỪ CHỐI
-  //     // =====================================================
-  //     const currentApprove = await this.prisma.phieuDatHangDuyet.findFirst({
-  //       where: {
-  //         phieuId: body.id,
-  //         userId: currentUser,
-  //         trangThai: 'CHO_DUYET',
-  //       },
-  //     });
-
-  //     if (!currentApprove) {
-  //       throw new ForbiddenException(
-  //         'Bạn không có quyền trả lại phiếu này hoặc phiếu đã được xử lý',
-  //       );
-  //     }
-
-  //     const newPhieu = await this.prisma.$transaction(async (tx) => {
-  //       // =====================================================
-  //       // 1. KHÓA LƯỢT DUYỆT HIỆN TẠI
-  //       // =====================================================
-  //       const result = await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           id: currentApprove.id,
-  //           phieuId: body.id,
-  //           userId: currentUser,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'TU_CHOI',
-  //           ngayDuyet: new Date(),
-  //           ghiChu: body.lyDoTraLai!.trim(),
-  //         },
-  //       });
-
-  //       if (result.count === 0) {
-  //         throw new ForbiddenException(
-  //           'Phiếu này đã được người khác xử lý trước',
-  //         );
-  //       }
-
-  //       // =====================================================
-  //       // 2. PHIẾU CŨ -> TRA_LAI
-  //       // =====================================================
-  //       await tx.phieuDatHangTong.update({
-  //         where: {
-  //           id: body.id,
-  //         },
-  //         data: {
-  //           trangThai: 'TRA_LAI',
-  //           lyDoTraLai: body.lyDoTraLai!.trim(),
-  //         },
-  //       });
-
-  //       // =====================================================
-  //       // 3. HỦY CÁC LƯỢT CHỜ DUYỆT CÒN LẠI
-  //       // =====================================================
-  //       await tx.phieuDatHangDuyet.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //           trangThai: 'CHO_DUYET',
-  //         },
-  //         data: {
-  //           trangThai: 'TU_CHOI',
-  //           ngayDuyet: new Date(),
-  //         },
-  //       });
-
-  //       // =====================================================
-  //       // 4. LẤY MÃ GỐC
-  //       // =====================================================
-  //       let maGoc = phieu.maPhieu;
-
-  //       if (maGoc.includes('.')) {
-  //         maGoc = maGoc.split('.')[0];
-  //       }
-
-  //       // =====================================================
-  //       // 5. TÌM VERSION CUỐI
-  //       // =====================================================
-  //       const phieuCuoi = await tx.phieuDatHangTong.findFirst({
-  //         where: {
-  //           OR: [
-  //             {
-  //               maPhieu: maGoc,
-  //             },
-  //             {
-  //               maPhieu: {
-  //                 startsWith: `${maGoc}.`,
-  //               },
-  //             },
-  //           ],
-  //         },
-  //         orderBy: {
-  //           id: 'desc',
-  //         },
-  //       });
-
-  //       let lan = 1;
-
-  //       if (phieuCuoi?.maPhieu?.includes('.')) {
-  //         const parts = phieuCuoi.maPhieu.split('.');
-  //         const soLan = Number(parts[parts.length - 1]);
-
-  //         if (!Number.isNaN(soLan)) {
-  //           lan = soLan + 1;
-  //         }
-  //       }
-
-  //       const maPhieuMoi = `${maGoc}.${String(lan).padStart(2, '0')}`;
-
-  //       // =====================================================
-  //       // 6. COPY PHIẾU TỔNG -> TẠO PHIẾU MỚI
-  //       // =====================================================
-  //       const createdPhieu = await tx.phieuDatHangTong.create({
-  //         data: {
-  //           maPhieu: maPhieuMoi,
-
-  //           tenNcc: phieu.tenNcc,
-  //           congTy: phieu.congTy,
-  //           diaChi: phieu.diaChi,
-  //           mst: phieu.mst,
-  //           ghiChuHopDong: phieu.ghiChuHopDong,
-
-  //           fromDate: phieu.fromDate,
-  //           toDate: phieu.toDate,
-
-  //           thoiGianGiaoHang: phieu.thoiGianGiaoHang,
-
-  //           nguoiGui: phieu.nguoiGui,
-
-  //           trangThai: 'NHAP',
-
-  //           phieuGocId: phieu.id,
-
-  //           lyDoTraLai: null,
-
-  //           createDate: new Date(),
-  //           modifiedDate: new Date(),
-  //         },
-  //       });
-
-  //       // =====================================================
-  //       // 7. CHUYỂN phieuDatHangDetail SANG PHIẾU MỚI
-  //       // =====================================================
-  //       await tx.phieuDatHangDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: createdPhieu.id,
-
-  //           // reset số lượng duyệt
-  //           soLuongPGDDuyet: null,
-  //           soLuongGDDuyet: null,
-  //         },
-  //       });
-
-  //       // =====================================================
-  //       // 8. CHUYỂN phieuDeXuatDetail SANG PHIẾU MỚI
-  //       // =====================================================
-  //       await tx.phieuDeXuatDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: createdPhieu.id,
-  //         },
-  //       });
-
-  //       // =====================================================
-  //       // 9. CHUYỂN xntDetail SANG PHIẾU MỚI
-  //       // =====================================================
-  //       await tx.xntDetail.updateMany({
-  //         where: {
-  //           phieuId: body.id,
-  //         },
-  //         data: {
-  //           phieuId: createdPhieu.id,
-  //         },
-  //       });
-
-  //       return createdPhieu;
-  //     });
-
-  //     // =====================================================
-  //     // SOCKET BÁO CHO NGƯỜI GỬI
-  //     // =====================================================
-  //     if (phieu.nguoiGui) {
-  //       this.socketGateway.notifyUser(phieu.nguoiGui, {
-  //         type: 'REJECT',
-
-  //         phieuId: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-
-  //         newPhieuId: newPhieu.id,
-  //         newMaPhieu: newPhieu.maPhieu,
-
-  //         lyDoTraLai: body.lyDoTraLai,
-  //       });
-  //     }
-
-  //     // =====================================================
-  //     // HISTORY
-  //     // =====================================================
-  //     await this.prisma.history.create({
-  //       data: {
-  //         userEdit: fullName,
-  //         module: 'DON-DE-XUAT',
-  //         action: 'TỪ CHỐI',
-
-  //         recordId: phieu.maPhieu,
-
-  //         description:
-  //           `${fullName} từ chối phiếu ${phieu.maPhieu}. ` +
-  //           `Lý do: ${body.lyDoTraLai}. ` +
-  //           `Đã tạo phiếu mới ${newPhieu.maPhieu}`,
-
-  //         createDate: new Date(),
-  //       },
-  //     });
-
-  //     return {
-  //       message: 'Đã trả lại phiếu và tạo phiếu mới',
-
-  //       oldPhieu: {
-  //         id: phieu.id,
-  //         maPhieu: phieu.maPhieu,
-  //       },
-
-  //       newPhieu: {
-  //         id: newPhieu.id,
-  //         maPhieu: newPhieu.maPhieu,
-  //       },
-  //     };
-  //   }
-
-  //   // =====================================================
-  //   // ACTION KHÔNG HỢP LỆ
-  //   // =====================================================
-  //   throw new BadRequestException('Hành động không hợp lệ');
-  // }
   async xuLyPheDuyet(
     body: {
       id: number;
@@ -3669,5 +1930,95 @@ export class DatHangService {
     // ACTION KHÔNG HỢP LỆ
     // =====================================================
     throw new BadRequestException('Hành động không hợp lệ');
+  }
+
+  // ----- XOÁ PHIÊU ----- //
+  async xoaPhieu(id: number, currentUser: number) {
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new BadRequestException('Số phiếu không hợp lệ');
+    }
+
+    const checkUser = await this.prisma.users.findUnique({
+      where: {
+        userId: currentUser,
+      },
+      select: {
+        userId: true,
+        fullName: true,
+        vaiTroId: true,
+      },
+    });
+
+    if (!checkUser) {
+      throw new BadRequestException('Tài khoản không tồn tại');
+    }
+
+    if (!checkUser.vaiTroId) {
+      throw new ForbiddenException('Tài khoản chưa được gán vai trò');
+    }
+
+    const deletePermission = await this.prisma.phanQuyen.findFirst({
+      where: {
+        code: 'DON_DAT_HANG_DELETE',
+        status: true,
+      },
+      select: {
+        id: true,
+        code: true,
+      },
+    });
+
+    if (!deletePermission) {
+      throw new ForbiddenException('Quyền xóa đơn đặt hàng chưa được cấu hình');
+    }
+
+    const userPermission = await this.prisma.vaiTro_phanQuyen.findFirst({
+      where: {
+        vaiTroId: checkUser.vaiTroId,
+        phanQuyenId: deletePermission.id,
+      },
+      select: {
+        vaiTroId: true,
+        phanQuyenId: true,
+      },
+    });
+
+    if (!userPermission) {
+      throw new ForbiddenException('Bạn không có quyền xoá phiếu');
+    }
+
+    const checkPhieu = await this.prisma.phieuDatHangTong.findUnique({
+      where: {
+        id,
+      },
+    });
+
+    if (!checkPhieu) {
+      throw new BadRequestException('Phiếu này không tồn tại');
+    }
+
+    const data = await this.prisma.phieuDatHangTong.delete({
+      where: {
+        id,
+      },
+    });
+
+    await this.prisma.history.create({
+      data: {
+        userEdit: checkUser.fullName,
+
+        module: 'DON-DAT-HANG',
+
+        action: 'XOÁ PHIẾU',
+
+        recordId: data.maPhieu,
+
+        description: `${checkUser.fullName} đã xoá phiếu đặt hàng: ${data.maPhieu}`,
+
+        createDate: new Date(),
+      },
+    });
+
+    return { message: 'Xoá thành công', data, date: new Date() };
   }
 }

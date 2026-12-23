@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -17,12 +18,36 @@ export class DatHangController {
 
   // ----- LẤY TÁT CẢ ĐƠN ĐẶT HÀNG ----- //
   @Get('getAllDatHang')
-  // getAllDatHang() {
-  //   return this.datHangService.getAllDatHang();
-  // }
-  getAllDatHang(@Req() req: any) {
-    const currentUser = req.user.userId;
-    return this.datHangService.getAllDatHang(currentUser);
+  getAllDatHang(
+    @Req() req: any,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+    @Query('search') search?: string,
+    @Query('ncc') ncc?: string,
+    @Query('trangThai') trangThai?: string,
+    @Query('fromDate') fromDate?: string,
+    @Query('toDate') toDate?: string,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+  ) {
+    return this.datHangService.getAllDonDatHang(
+      Number(req.user.userId),
+      Number(page) || 1,
+      Number(limit) || 50,
+      search ?? '',
+      {
+        ncc: String(ncc ?? '')
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean),
+
+        trangThai,
+        fromDate,
+        toDate,
+        month,
+        year,
+      },
+    );
   }
 
   // ----- CẬP NHẬP THÔNG TIN ĐƠN ĐỀ XUẤT ----- //
@@ -77,10 +102,18 @@ export class DatHangController {
     return this.datHangService.getPhieuById(id, currentUser);
   }
 
+  // ----- XỬ LÝ PHÊ DUYỆT ----- //
   @Post('xuLyPheDuyet')
   xuLyPheDuyet(@Body() body: any, @Req() req: any) {
     const currentUser = req.user.userId;
     const fullName = req.user.fullName;
     return this.datHangService.xuLyPheDuyet(body, currentUser, fullName);
+  }
+
+  // ----- XOÁ PHIẾU ----- //
+  @Delete('xoaPhieu')
+  xoaPhieu(@Query('id', ParseIntPipe) id: number, @Req() req: any) {
+    const currentUser = req.user.userId;
+    return this.datHangService.xoaPhieu(id, currentUser);
   }
 }

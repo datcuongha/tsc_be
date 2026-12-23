@@ -46,6 +46,7 @@
     "node-cron": "^3.0.3",
     "nodemailer": "^9.0.3",
     "p-limit": "^2.3.0",
+    "pdf-lib": "^1.17.1",
     "prisma": "^6.4.1",
     "react-confetti": "^6.4.0",
     "react-hook-form": "^7.54.2",
