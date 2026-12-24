@@ -60,6 +60,7 @@ model dataSoHoa {
   soHoaDinhKem_soHoaDinhKem_dataSoHoaIdTodataSoHoa soHoaDinhKem[] @relation("soHoaDinhKem_dataSoHoaIdTodataSoHoa")
   soHoaDinhKem                                     soHoaDinhKem[]
   soHoaFile                                        soHoaFile[]
+  soHoaHoaDon                                      soHoaHoaDon?
 
   @@index([parentId], map: "FK_DATA_SOHOA_PARENT")
   @@index([boPhanId], map: "boPhanId")
@@ -729,6 +730,47 @@ model soHoaFile {
   dataSoHoa   dataSoHoa @relation(fields: [dataSoHoaId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_shf_doc")
 
   @@index([dataSoHoaId], map: "idx_shf_doc")
+}
+
+model soHoaHoaDon {
+  id               Int               @id @default(autoincrement())
+  dataSoHoaId      Int               @unique(map: "uq_shhd_phieu")
+  soHd             String            @db.VarChar(50)
+  kyHieu           String?           @db.VarChar(50)
+  ngayHd           DateTime?         @db.Date
+  tenNcc           String?           @db.VarChar(500)
+  mst              String?           @db.VarChar(30)
+  diaChi           String?           @db.VarChar(500)
+  sdt              String?           @db.VarChar(50)
+  email            String?           @db.VarChar(200)
+  stk              String?           @db.VarChar(50)
+  nganHang         String?           @db.VarChar(200)
+  tongTienChuaThue Decimal?          @db.Decimal(20, 2)
+  tienThue         Decimal?          @db.Decimal(20, 2)
+  tongTien         Decimal?          @db.Decimal(20, 2)
+  tienBangChu      String?           @db.VarChar(500)
+  ptThanhToan      String?           @db.VarChar(10)
+  tenFile          String?           @db.VarChar(255)
+  createDate       DateTime?         @default(now()) @db.Timestamp(0)
+  dataSoHoa        dataSoHoa         @relation(fields: [dataSoHoaId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_shhd_doc")
+  soHoaHoaDonHang  soHoaHoaDonHang[]
+
+  @@unique([mst, kyHieu, soHd], map: "uq_shhd_hoadon")
+}
+
+model soHoaHoaDonHang {
+  id          Int         @id @default(autoincrement())
+  hoaDonId    Int
+  stt         Int?
+  ten         String?     @db.VarChar(500)
+  donVi       String?     @db.VarChar(50)
+  soLuong     Decimal?    @db.Decimal(20, 4)
+  donGia      Decimal?    @db.Decimal(20, 4)
+  thanhTien   Decimal?    @db.Decimal(20, 2)
+  thueSuat    String?     @db.VarChar(20)
+  soHoaHoaDon soHoaHoaDon @relation(fields: [hoaDonId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_shhdh_hd")
+
+  @@index([hoaDonId], map: "idx_shhdh_hd")
 }
 
 enum phieuDatHangDuyet_trangThai {
