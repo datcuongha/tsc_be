@@ -203,6 +203,7 @@ export class DanhmucController {
 
   // Người dùng gõ tên hồ sơ chưa có: body { name, loaiVbId }
   @Post('themDmHoSoDinhKem')
+  @Permissions('SO_HOA_HO_SO_CREATE')
   themDmHoSoDinhKem(@Body() body: any) {
     return this.danhmucService.themDmHoSoDinhKem(body);
   }

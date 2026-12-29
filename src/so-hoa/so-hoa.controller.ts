@@ -260,5 +260,11 @@ export class SoHoaController {
   deleteSoHoa(@Body('id') id: number[], @Req() req: any) {
     return this.soHoaService.deleteSoHoa(id, Number(req.user.userId));
   }
-  // ----- IMPORT FILE XML -----//
+
+  // ----- CHI PHÍ KHÔNG CÓ HOÁ ĐƠN XML (nhập tay) ----- //
+  // Service kiểm tra SO_HOA_CREATE hoặc SO_HOA_EDIT, và bộ phận của phiếu
+  @Post('themChiPhiTay')
+  themChiPhiTay(@Req() req: any, @Body() body: any) {
+    return this.soHoaService.themChiPhiTay(this.getUserId(req), body);
+  }
 }

@@ -676,12 +676,13 @@ model soHoaHoaDon {
 
 model dinhMucChiPhi {
   id           Int       @id @default(autoincrement())
+  boPhanId     Int       @default(0)
   maPhi        Int
   nam          Int
   soTien       Decimal   @db.Decimal(20, 2)
   modifiedDate DateTime? @default(now()) @db.Timestamp(0)
 
-  @@unique([maPhi, nam], map: "uq_dmcp_maPhi_nam")
+  @@unique([boPhanId, maPhi, nam], map: "uq_dmcp_boPhan_maPhi_nam")
 }
 
 model soHoaHoaDonHang {

@@ -1,3 +1,4 @@
+import { tinhQuyenUser } from '../config/quyen';
 import { layPhamViBoPhan } from '../phanquyen/quyen-bo-phan';
 import { PDFDocument } from 'pdf-lib';
 import {
@@ -1663,5 +1664,120 @@ export class SoHoaService {
       'Content-Disposition': 'inline',
     });
     return new StreamableFile(stream);
+  }
+
+  // ----- CHI PHÍ KHÔNG CÓ HOÁ ĐƠN XML: nhập tay vào phiếu đề xuất ----- //
+  // Lưu chung bảng soHoaHoaDon để báo cáo chi phí và định mức tự cộng vào.
+  // Khoản nhập tay: tenFile = null, nội dung chi nằm ở soHoaHoaDonHang.ten
+  // body: { dataSoHoaId, ptThanhToan, ds: [{ ngay, noiDung, tongTien, tienThue, tenNcc, soHd }] }
+  async themChiPhiTay(userId: number, body: any) {
+    const quyen = await tinhQuyenUser(userId);
+    if (!quyen.includes('SO_HOA_CREATE') && !quyen.includes('SO_HOA_EDIT')) {
+      throw new ForbiddenException('Bạn không có quyền thêm chi phí');
+    }
+
+    const dataSoHoaId = Number(body?.dataSoHoaId);
+    if (!Number.isInteger(dataSoHoaId) || dataSoHoaId <= 0) {
+      throw new BadRequestException('Thiếu phiếu đề xuất');
+    }
+    const ds: any[] = Array.isArray(body?.ds) ? body.ds : [];
+    if (!ds.length || ds.length > 50) {
+      throw new BadRequestException('Mỗi lần thêm từ 1 tới 50 khoản chi');
+    }
+    const ptThanhToan = String(body?.ptThanhToan ?? '');
+    if (!['tm', 'ck'].includes(ptThanhToan)) {
+      throw new BadRequestException('Vui lòng chọn hình thức thanh toán');
+    }
+
+    const phieu = await this.prisma.dataSoHoa.findUnique({
+      where: { id: dataSoHoaId },
+      select: { dmLoaiVbId: true, boPhanId: true },
+    });
+    if (!phieu) throw new BadRequestException('Phiếu đề xuất không tồn tại');
+    if (Number(phieu.dmLoaiVbId) !== 3) {
+      throw new BadRequestException('Chỉ phiếu đề xuất mới nhập được chi phí');
+    }
+    await this.assertBoPhan(userId, phieu.boPhanId);
+
+    const chu = (v: any, max: number) =>
+      String(v ?? '')
+        .trim()
+        .slice(0, max);
+
+    const khoan = ds.map((x, i) => {
+      const loi = (m: string) =>
+        new BadRequestException(`Khoản chi thứ ${i + 1}: ${m}`);
+
+      const ngay = String(x?.ngay ?? '');
+      // Cột chỉ có ngày (@db.Date) lưu theo UTC, giống lúc đọc XML
+      const ngayHd = new Date(`${ngay}T00:00:00.000Z`);
+      if (
+        !/^20\d{2}-\d{2}-\d{2}$/.test(ngay) ||
+        Number.isNaN(ngayHd.getTime()) ||
+        ngayHd.toISOString().slice(0, 10) !== ngay // vd 2026-02-31
+      ) {
+        throw loi('ngày chi không hợp lệ');
+      }
+
+      const noiDung = chu(x?.noiDung, 500);
+      if (!noiDung) throw loi('chưa nhập nội dung');
+
+      const tongTien = Number(x?.tongTien);
+      if (!Number.isInteger(tongTien) || tongTien <= 0 || tongTien >= 1e15) {
+        throw loi('tổng tiền không hợp lệ');
+      }
+      const tienThue = Number(x?.tienThue ?? 0);
+      if (!Number.isInteger(tienThue) || tienThue < 0 || tienThue >= tongTien) {
+        throw loi('tiền thuế phải nhỏ hơn tổng tiền');
+      }
+
+      return {
+        ngayHd,
+        noiDung,
+        tongTien,
+        tienThue,
+        tenNcc: chu(x?.tenNcc, 500) || null,
+        soHd: chu(x?.soHd, 50),
+      };
+    });
+
+    const nguoi = await this.layNguoiDung(userId);
+
+    // Lưu hết hoặc không lưu khoản nào
+    await this.prisma.$transaction(async (tx) => {
+      for (const { noiDung, ...k } of khoan) {
+        const chuaThue = k.tongTien - k.tienThue;
+        await tx.soHoaHoaDon.create({
+          data: {
+            ...k,
+            dataSoHoaId,
+            ptThanhToan,
+            tongTienChuaThue: chuaThue,
+            soHoaHoaDonHang: {
+              create: { stt: 1, ten: noiDung, thanhTien: chuaThue },
+            },
+          },
+        });
+        await tx.history.create({
+          data: {
+            userEdit: nguoi.fullName || nguoi.userName,
+            module: 'SỐ HOÁ',
+            action: 'THÊM CHI PHÍ NHẬP TAY',
+            recordId: String(dataSoHoaId),
+            description: `Thêm khoản chi không có hoá đơn XML vào phiếu đề xuất: ${noiDung}`,
+            newData: {
+              ngay: k.ngayHd.toISOString().slice(0, 10),
+              noiDung,
+              soHd: k.soHd,
+              tenNcc: k.tenNcc,
+              tongTien: k.tongTien,
+              tienThue: k.tienThue,
+            },
+          },
+        });
+      }
+    });
+
+    return { message: 'Thành công', content: { daThem: khoan.length } };
   }
 }

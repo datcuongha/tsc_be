@@ -167,7 +167,13 @@ export class InvoiceItService {
         ptThanhToan: true,
         stk: true,
         nganHang: true,
-        tenFile: true,
+        tenFile: true, // null là khoản nhập tay
+        ngayHd: true,
+        soHoaHoaDonHang: {
+          select: { ten: true },
+          orderBy: { id: 'asc' },
+          take: 1,
+        },
       },
       orderBy: { id: 'asc' },
     });
@@ -178,10 +184,18 @@ export class InvoiceItService {
   async getBaoCaoChiPhi(userId: number) {
     // Chỉ các bộ phận người dùng được xem (giống getAllSoHoa)
     const pv = await layPhamViBoPhan(userId);
+    const trongPhamVi = pv.xemTatCa
+      ? {}
+      : { dataSoHoa: { boPhanId: { in: pv.boPhanThay } } };
+    // Khoản nhập tay (tenFile = null) có nội dung chi riêng
+    const noiDungTay = await this.prisma.soHoaHoaDonHang.findMany({
+      where: { soHoaHoaDon: { ...trongPhamVi, tenFile: null } },
+      select: { hoaDonId: true, ten: true },
+    });
+    const noiDungChi = new Map(noiDungTay.map((x) => [x.hoaDonId, x.ten]));
+
     const rows = await this.prisma.soHoaHoaDon.findMany({
-      where: pv.xemTatCa
-        ? {}
-        : { dataSoHoa: { boPhanId: { in: pv.boPhanThay } } },
+      where: trongPhamVi,
       select: {
         id: true,
         soHd: true,
@@ -193,6 +207,7 @@ export class InvoiceItService {
         tienThue: true,
         tongTien: true,
         ptThanhToan: true,
+        tenFile: true,
         dataSoHoaId: true,
         dataSoHoa: {
           select: {
@@ -205,14 +220,15 @@ export class InvoiceItService {
       orderBy: [{ ngayHd: 'desc' }, { id: 'desc' }],
     });
 
-    const content = rows.map(({ dataSoHoa: p, ...r }) => ({
+    const content = rows.map(({ dataSoHoa: p, tenFile, ...r }) => ({
       ...r,
+      nguon: tenFile ? 'XML' : 'Nhập tay',
       ngayHd: r.ngayHd ? r.ngayHd.toISOString().slice(0, 10) : '',
       tongTienChuaThue:
         r.tongTienChuaThue == null ? null : Number(r.tongTienChuaThue),
       tienThue: Number(r.tienThue ?? 0),
       tongTien: Number(r.tongTien ?? 0),
-      noiDung: p.noiDung ?? '',
+      noiDung: noiDungChi.get(r.id) || p.noiDung || '',
       boPhanId: p.boPhan?.id ?? null,
       boPhan: p.boPhan?.name ?? '',
       maPhiSo: p.dmMaPhi?.maPhi ?? null,
@@ -221,7 +237,7 @@ export class InvoiceItService {
     return { message: 'Thành công', content };
   }
 
-  // ----- ĐỊNH MỨC CHI PHÍ THEO NĂM CỦA TỪNG MÃ PHÍ ----- //
+  // ----- ĐỊNH MỨC CHI PHÍ THEO NĂM, TỪNG BỘ PHẬN + MÃ PHÍ ----- //
   // Quyền riêng để nhập định mức; người quản lý mọi bộ phận cũng sửa được
   private async duocSuaDinhMuc(userId: number, quanLyTatCa: boolean) {
     if (quanLyTatCa) return true;
@@ -239,46 +255,81 @@ export class InvoiceItService {
     return nam;
   }
 
+  // Trả định mức của từng bộ phận người dùng được xem; FE cộng lại theo mã phí
   async getDinhMucChiPhi(namGui: any, userId: number) {
     const nam = this.kiemTraNam(namGui);
-    const [pv, dsMaPhi, dinhMuc, namDaNhap] = await Promise.all([
-      layPhamViBoPhan(userId),
+    const pv = await layPhamViBoPhan(userId);
+    // boPhanId = 0 là định mức cũ chưa gắn bộ phận, không tính
+    const trongPhamVi = {
+      boPhanId: pv.xemTatCa ? { gt: 0 } : { in: pv.boPhanThay },
+    };
+    const [duocSua, dsMaPhi, dinhMuc, namDaNhap] = await Promise.all([
+      this.duocSuaDinhMuc(userId, pv.quanLyTatCa),
       this.prisma.dmMaPhi.findMany({
         where: { maPhi: { not: null } },
         select: { maPhi: true, name: true, status: true },
         orderBy: { maPhi: 'asc' },
       }),
-      this.prisma.dinhMucChiPhi.findMany({ where: { nam } }),
+      this.prisma.dinhMucChiPhi.findMany({ where: { nam, ...trongPhamVi } }),
       this.prisma.dinhMucChiPhi.findMany({
+        where: trongPhamVi,
         distinct: ['nam'],
         select: { nam: true },
       }),
     ]);
-    const map = new Map(dinhMuc.map((d) => [d.maPhi, Number(d.soTien)]));
+    // Bộ phận đang dùng, hoặc đã ngưng nhưng năm này có định mức
+    const boPhan = await this.prisma.boPhan.findMany({
+      where: {
+        ...(pv.xemTatCa ? {} : { id: { in: pv.boPhanThay } }),
+        OR: [
+          { status: true },
+          { id: { in: [...new Set(dinhMuc.map((d) => d.boPhanId))] } },
+        ],
+      },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
 
     return {
       message: 'Thành công',
       content: {
-        duocSua: await this.duocSuaDinhMuc(userId, pv.quanLyTatCa),
-        xemTatCa: pv.xemTatCa,
+        duocSua,
         cacNam: namDaNhap.map((x) => x.nam), // các năm đã có định mức
+        boPhan: boPhan.map((b) => ({ id: b.id, name: b.name ?? '' })),
         ds: dsMaPhi.map((m) => ({
           maPhi: m.maPhi!,
           name: m.name ?? '',
           status: !!m.status,
-          soTien: map.get(m.maPhi!) ?? 0,
+        })),
+        dinhMuc: dinhMuc.map((d) => ({
+          boPhanId: d.boPhanId,
+          maPhi: d.maPhi,
+          soTien: Number(d.soTien),
         })),
       },
     };
   }
 
-  // body: { nam, ds: [{ maPhi, soTien }] }; soTien = 0 là bỏ định mức
+  // body: { nam, boPhanId, ds: [{ maPhi, soTien }] }; soTien = 0 là bỏ định mức
   async luuDinhMucChiPhi(body: any, userId: number) {
     const nam = this.kiemTraNam(body?.nam);
-    const { quanLyTatCa } = await layPhamViBoPhan(userId);
-    if (!(await this.duocSuaDinhMuc(userId, quanLyTatCa))) {
+    const pv = await layPhamViBoPhan(userId);
+    if (!(await this.duocSuaDinhMuc(userId, pv.quanLyTatCa))) {
       throw new ForbiddenException('Bạn không có quyền sửa định mức');
     }
+    const boPhanId = Number(body?.boPhanId);
+    if (!Number.isInteger(boPhanId) || boPhanId <= 0) {
+      throw new BadRequestException('Chưa chọn bộ phận');
+    }
+    // Chỉ nhập được cho bộ phận mình được xem
+    if (!pv.xemTatCa && !pv.boPhanThay.includes(boPhanId)) {
+      throw new ForbiddenException('Bạn không có quyền với bộ phận này');
+    }
+    const boPhan = await this.prisma.boPhan.findUnique({
+      where: { id: boPhanId },
+      select: { name: true },
+    });
+    if (!boPhan) throw new BadRequestException('Bộ phận không tồn tại');
 
     const ds: { maPhi: number; soTien: number }[] = (
       Array.isArray(body?.ds) ? body.ds : []
@@ -306,16 +357,18 @@ export class InvoiceItService {
 
     await this.prisma.$transaction(async (tx) => {
       const cu = await tx.dinhMucChiPhi.findMany({
-        where: { nam, maPhi: { in: maPhis } },
+        where: { boPhanId, nam, maPhi: { in: maPhis } },
         select: { maPhi: true, soTien: true },
       });
       for (const { maPhi, soTien } of ds) {
         if (soTien === 0) {
-          await tx.dinhMucChiPhi.deleteMany({ where: { maPhi, nam } });
+          await tx.dinhMucChiPhi.deleteMany({
+            where: { boPhanId, maPhi, nam },
+          });
         } else {
           await tx.dinhMucChiPhi.upsert({
-            where: { maPhi_nam: { maPhi, nam } },
-            create: { maPhi, nam, soTien },
+            where: { boPhanId_maPhi_nam: { boPhanId, maPhi, nam } },
+            create: { boPhanId, maPhi, nam, soTien },
             update: { soTien, modifiedDate: new Date() },
           });
         }
@@ -326,8 +379,11 @@ export class InvoiceItService {
           module: 'BÁO CÁO CHI PHÍ',
           action: 'SỬA ĐỊNH MỨC',
           recordId: String(nam),
-          description: `Sửa định mức chi phí năm ${nam} của ${maPhis.length} mã phí`,
-          oldData: cu.map((x) => ({ maPhi: x.maPhi, soTien: Number(x.soTien) })),
+          description: `Sửa định mức chi phí năm ${nam} của bộ phận ${boPhan.name ?? boPhanId}: ${maPhis.length} mã phí`,
+          oldData: cu.map((x) => ({
+            maPhi: x.maPhi,
+            soTien: Number(x.soTien),
+          })),
           newData: ds,
         },
       });
@@ -367,9 +423,11 @@ export class InvoiceItService {
           data: {
             userEdit: nguoi.fullName || nguoi.userName,
             module: 'SỐ HOÁ',
-            action: 'XOÁ HOÁ ĐƠN XML',
+            action: hd.tenFile ? 'XOÁ HOÁ ĐƠN XML' : 'XOÁ CHI PHÍ NHẬP TAY',
             recordId: String(dataSoHoaId),
-            description: `Xoá hoá đơn ${hd.kyHieu ?? ''} ${hd.soHd} (${hd.tenFile ?? ''}) khỏi phiếu đề xuất`,
+            description: hd.tenFile
+              ? `Xoá hoá đơn ${hd.kyHieu ?? ''} ${hd.soHd} (${hd.tenFile}) khỏi phiếu đề xuất`
+              : `Xoá khoản chi nhập tay ${hd.soHd} khỏi phiếu đề xuất`,
             oldData: {
               soHd: hd.soHd,
               kyHieu: hd.kyHieu,
@@ -522,7 +580,7 @@ export class InvoiceItService {
         const message =
           e?.code === 'P2002'
             ? 'Hoá đơn này đã được nhập'
-            : (e?.response?.message ?? e?.message ?? 'Lỗi không xác định');
+            : e?.response?.message ?? e?.message ?? 'Lỗi không xác định';
         ketQua.push({
           file: tenFile,
           status: e?.code === 'P2002' ? 'trung' : 'loi',
