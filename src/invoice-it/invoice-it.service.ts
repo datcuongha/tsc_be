@@ -207,7 +207,6 @@ export class InvoiceItService {
         tienThue: true,
         tongTien: true,
         ptThanhToan: true,
-        tenFile: true,
         dataSoHoaId: true,
         dataSoHoa: {
           select: {
@@ -220,9 +219,8 @@ export class InvoiceItService {
       orderBy: [{ ngayHd: 'desc' }, { id: 'desc' }],
     });
 
-    const content = rows.map(({ dataSoHoa: p, tenFile, ...r }) => ({
+    const content = rows.map(({ dataSoHoa: p, ...r }) => ({
       ...r,
-      nguon: tenFile ? 'XML' : 'Nhập tay',
       ngayHd: r.ngayHd ? r.ngayHd.toISOString().slice(0, 10) : '',
       tongTienChuaThue:
         r.tongTienChuaThue == null ? null : Number(r.tongTienChuaThue),
