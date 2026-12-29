@@ -11,6 +11,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { BophanService } from './bophan.service';
+import { Permissions } from 'src/config/permissions';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as XLSX from 'xlsx';
 
@@ -32,6 +33,7 @@ export class BophanController {
 
   // ----- TẠO BỘ PHẬN ----- //
   @Post('createBp')
+  @Permissions('BO_PHAN_CREATE')
   createBp(@Body() body: any, @Req() req: any) {
     const currentUser = req.user.fullName;
     return this.bophanService.createBp(body, currentUser);
@@ -39,6 +41,7 @@ export class BophanController {
 
   // ----- SỬA THÔNG TIN BỘ PHẬN ----- //
   @Post('editBp')
+  @Permissions('BO_PHAN_EDIT')
   editBp(@Body() body: any, @Req() req: any) {
     const currentUser = req.user.fullName;
     return this.bophanService.editBp(body, currentUser);
@@ -46,15 +49,16 @@ export class BophanController {
 
   // ----- TẠM NGƯNG BỘ PHẬN ----- //
   @Delete('delBp')
+  @Permissions('BO_PHAN_DELETE')
   delBp(@Query('id') id: number) {
     return this.bophanService.delBp(id);
   }
 
   // ----- IMPORT ----- //
   @Post('importBp')
+  @Permissions('BO_PHAN_IMPORT')
   @UseInterceptors(FileInterceptor('file'))
   async importBp(@UploadedFile() file: Express.Multer.File) {
-    console.log(file);
     if (!file) {
       throw new BadRequestException('Không nhận được file');
     }

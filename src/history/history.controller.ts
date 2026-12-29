@@ -1,5 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { HistoryService } from './history.service';
+import { Permissions } from 'src/config/permissions';
 
 @Controller('api/history')
 export class HistoryController {
@@ -7,6 +8,7 @@ export class HistoryController {
 
   // ----- LẤY THÔNG TIN LỊCH SỬ ----- //
   @Get('getAllHistory')
+  @Permissions('HISTORY_VIEW')
   getAllHistory(
     @Query('page') page?: string,
     @Query('limit') limit?: string,

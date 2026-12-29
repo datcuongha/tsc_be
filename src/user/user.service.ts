@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -7,6 +8,34 @@ import {
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { syncUsersFromLDAP } from 'src/config/ldap.services';
+import {
+  dangXuatUsers,
+  layMaQuyenVaiTro,
+  tinhQuyenUser,
+} from 'src/config/quyen';
+
+type NguoiThaoTac = { userId: number; permissions?: string[] };
+
+// Không bao giờ trả mật khẩu / refresh token (dù đã mã hoá) ra ngoài
+function boThongTinMat<T extends { pass?: unknown; refreshToken?: unknown }>(
+  user: T,
+): Omit<T, 'pass' | 'refreshToken'> {
+  const banSao = { ...user };
+  delete banSao.pass;
+  delete banSao.refreshToken;
+  return banSao;
+}
+
+// Người không có quyền phân quyền thì không được đụng tới quyền cao hơn quyền của mình
+function kiemTraVuotQuyen(actor: NguoiThaoTac, maQuyen: string[]) {
+  const cua = actor.permissions ?? [];
+  if (cua.includes('PHAN_QUYEN_EDIT')) return;
+  if (maQuyen.some((c) => !cua.includes(c))) {
+    throw new ForbiddenException(
+      'Vai trò hoặc tài khoản này có quyền cao hơn quyền của bạn',
+    );
+  }
+}
 
 @Injectable()
 export class UserService {
@@ -67,7 +96,9 @@ export class UserService {
   }
 
   // ----- TẠO USER ----- //
-  async createUser(body: any, currentUser: string) {
+  async createUser(body: any, currentUser: string, actor: NguoiThaoTac) {
+    kiemTraVuotQuyen(actor, await layMaQuyenVaiTro(Number(body.vaiTro)));
+
     const checkUserName = await this.prisma.users.findFirst({
       where: {
         userName: body.userName,
@@ -157,264 +188,14 @@ export class UserService {
 
     return {
       message: 'Thành công',
-      data,
+      data: boThongTinMat(data),
       date: new Date(),
     };
   }
 
   // ----- EDIT USER ----- //
-  // async editUser(body: any, currentUser: string) {
-  //   console.log(body);
 
-  //   // =================================================
-  //   // Kiểm tra user tồn tại
-  //   // =================================================
-  //   const checkUser = await this.prisma.users.findUnique({
-  //     where: {
-  //       userId: Number(body.userId),
-  //     },
-  //   });
-
-  //   if (!checkUser) {
-  //     throw new HttpException(
-  //       {
-  //         status: HttpStatus.BAD_REQUEST,
-  //         message: 'Người dùng không tồn tại',
-  //       },
-  //       HttpStatus.BAD_REQUEST,
-  //     );
-  //   }
-
-  //   // =================================================
-  //   // Không cho chọn chính mình làm quản lý
-  //   // =================================================
-  //   if (body.managerId && Number(body.managerId) === Number(body.userId)) {
-  //     throw new HttpException(
-  //       {
-  //         status: HttpStatus.BAD_REQUEST,
-  //         message: 'Không thể chọn chính mình làm quản lý',
-  //       },
-  //       HttpStatus.BAD_REQUEST,
-  //     );
-  //   }
-
-  //   // =================================================
-  //   // Lấy thông tin cũ để ghi history
-  //   // =================================================
-  //   const oldVaiTro = checkUser.vaiTroId
-  //     ? await this.prisma.vaiTro.findUnique({
-  //         where: {
-  //           id: checkUser.vaiTroId,
-  //         },
-  //       })
-  //     : null;
-
-  //   const oldBoPhan = checkUser.boPhanId
-  //     ? await this.prisma.boPhan.findUnique({
-  //         where: {
-  //           id: checkUser.boPhanId,
-  //         },
-  //       })
-  //     : null;
-
-  //   const oldManager = checkUser.managerId
-  //     ? await this.prisma.users.findUnique({
-  //         where: {
-  //           userId: checkUser.managerId,
-  //         },
-  //         select: {
-  //           userId: true,
-  //           fullName: true,
-  //         },
-  //       })
-  //     : null;
-
-  //   // =================================================
-  //   // Update user
-  //   // =================================================
-  //   const data = await this.prisma.users.update({
-  //     where: {
-  //       userId: Number(body.userId),
-  //     },
-
-  //     data: {
-  //       fullName: body.fullName,
-  //       userName: body.userName,
-  //       email: body.email,
-
-  //       brithday: body.brithday ? new Date(body.brithday) : null,
-
-  //       phone: body.phone || null,
-
-  //       address: body.address || '',
-  //       chucVu: body.chucVu,
-  //       status: Boolean(body.status),
-
-  //       modifiedDate: new Date(),
-
-  //       // FK trực tiếp
-  //       vaiTroId: Number(body.vaiTro),
-  //     },
-  //   });
-
-  //   // =================================================
-  //   // Lấy thông tin mới sau update
-  //   // =================================================
-  //   const newVaiTro = data.vaiTroId
-  //     ? await this.prisma.vaiTro.findUnique({
-  //         where: {
-  //           id: data.vaiTroId,
-  //         },
-  //       })
-  //     : null;
-
-  //   const newBoPhan = data.boPhanId
-  //     ? await this.prisma.boPhan.findUnique({
-  //         where: {
-  //           id: data.boPhanId,
-  //         },
-  //       })
-  //     : null;
-
-  //   const newManager = data.managerId
-  //     ? await this.prisma.users.findUnique({
-  //         where: {
-  //           userId: data.managerId,
-  //         },
-  //         select: {
-  //           userId: true,
-  //           fullName: true,
-  //         },
-  //       })
-  //     : null;
-
-  //   // =================================================
-  //   // Ghi nhận thay đổi
-  //   // =================================================
-  //   const changes: string[] = [];
-
-  //   if (checkUser.fullName !== data.fullName) {
-  //     changes.push(`Họ tên: "${checkUser.fullName}" → "${data.fullName}"`);
-  //   }
-
-  //   if (checkUser.userName !== data.userName) {
-  //     changes.push(
-  //       `Tên đăng nhập: "${checkUser.userName}" → "${data.userName}"`,
-  //     );
-  //   }
-
-  //   if (checkUser.email !== data.email) {
-  //     changes.push(`Email: "${checkUser.email}" → "${data.email}"`);
-  //   }
-
-  //   if (checkUser.phone !== data.phone) {
-  //     changes.push(`SĐT: "${checkUser.phone ?? ''}" → "${data.phone ?? ''}"`);
-  //   }
-
-  //   if (checkUser.brithday?.getTime() !== data.brithday?.getTime()) {
-  //     changes.push(
-  //       `Ngày sinh: "${checkUser.brithday ?? ''}" → "${data.brithday ?? ''}"`,
-  //     );
-  //   }
-
-  //   if (checkUser.address !== data.address) {
-  //     changes.push(
-  //       `Địa chỉ: "${checkUser.address ?? ''}" → "${data.address ?? ''}"`,
-  //     );
-  //   }
-
-  //   if (oldVaiTro?.name !== newVaiTro?.name) {
-  //     changes.push(
-  //       `Vai trò: "${oldVaiTro?.name ?? ''}" → "${newVaiTro?.name ?? ''}"`,
-  //     );
-  //   }
-
-  //   if (oldBoPhan?.name !== newBoPhan?.name) {
-  //     changes.push(
-  //       `Bộ phận: "${oldBoPhan?.name ?? ''}" → "${newBoPhan?.name ?? ''}"`,
-  //     );
-  //   }
-
-  //   if (oldManager?.userId !== newManager?.userId) {
-  //     changes.push(
-  //       `Quản lý: "${oldManager?.fullName ?? 'Không có'}" → "${newManager?.fullName ?? 'Không có'}"`,
-  //     );
-  //   }
-
-  //   if (checkUser.status !== data.status) {
-  //     changes.push(`Trạng thái: "${checkUser.status}" → "${data.status}"`);
-  //   }
-
-  //   // =================================================
-  //   // History
-  //   // =================================================
-  //   await this.prisma.history.create({
-  //     data: {
-  //       userEdit: currentUser,
-
-  //       module: 'USER',
-
-  //       action: 'CẬP NHẬT',
-
-  //       recordId: String(data.userId),
-
-  //       description:
-  //         changes.length > 0
-  //           ? `Cập nhật người dùng ${data.userName}: ${changes.join(', ')}`
-  //           : `Cập nhật người dùng ${data.userName}`,
-
-  //       oldData: {
-  //         userName: checkUser.userName,
-  //         fullName: checkUser.fullName,
-  //         email: checkUser.email,
-  //         phone: checkUser.phone,
-  //         brithday: checkUser.brithday,
-  //         address: checkUser.address,
-  //         status: checkUser.status,
-  //         chucVu: checkUser.chucVu,
-  //         vaiTroId: checkUser.vaiTroId,
-  //         vaiTro: oldVaiTro?.name,
-
-  //         boPhanId: checkUser.boPhanId,
-  //         boPhan: oldBoPhan?.name,
-
-  //         managerId: checkUser.managerId,
-  //         manager: oldManager?.fullName,
-  //       },
-
-  //       newData: {
-  //         userName: data.userName,
-  //         fullName: data.fullName,
-  //         email: data.email,
-  //         phone: data.phone,
-  //         brithday: data.brithday,
-  //         address: data.address,
-  //         status: data.status,
-
-  //         vaiTroId: data.vaiTroId,
-  //         vaiTro: newVaiTro?.name,
-
-  //         boPhanId: data.boPhanId,
-  //         boPhan: newBoPhan?.name,
-
-  //         managerId: data.managerId,
-  //         manager: newManager?.fullName,
-  //       },
-  //     },
-  //   });
-
-  //   return {
-  //     message: 'Cập nhật thành công',
-  //     data: {
-  //       ...data,
-
-  //       vaiTro: newVaiTro,
-  //       boPhan: newBoPhan,
-  //       manager: newManager,
-  //     },
-  //   };
-  // }
-  async editUser(body: any, currentUser: string) {
+  async editUser(body: any, currentUser: string, actor: NguoiThaoTac) {
     const userId = Number(body.userId);
 
     // =================================================
@@ -476,7 +257,16 @@ export class UserService {
         );
       }
     }
-    console.log('boPhanIds:', boPhanIds, 'hasBoPhan:', hasBoPhan);
+
+    // Đổi vai trò: chỉ được gán vai trò không vượt quyền của người sửa
+    const doiVaiTro = (checkUser.vaiTroId ?? 0) !== (Number(body.vaiTro) || 0);
+    const quyenTruoc = doiVaiTro ? await tinhQuyenUser(userId) : [];
+    if (doiVaiTro) {
+      // Không hạ vai trò của người quyền cao hơn, cũng không gán vai trò cao hơn mình
+      kiemTraVuotQuyen(actor, quyenTruoc);
+      kiemTraVuotQuyen(actor, await layMaQuyenVaiTro(Number(body.vaiTro)));
+    }
+
     // =================================================
     // Thông tin cũ để ghi history
     // =================================================
@@ -713,10 +503,21 @@ export class UserService {
       },
     });
 
+    // Quyền đổi thì đăng xuất để nhận quyền mới ngay
+    if (doiVaiTro) {
+      const quyenSau = await tinhQuyenUser(userId);
+      if (quyenTruoc.join() !== quyenSau.join()) {
+        await dangXuatUsers(
+          [userId],
+          'Vai trò của bạn vừa được thay đổi, vui lòng đăng nhập lại',
+        );
+      }
+    }
+
     return {
       message: 'Cập nhật thành công',
       data: {
-        ...data,
+        ...boThongTinMat(data),
         vaiTro: newVaiTro,
         boPhan: newBoPhanList,
         manager: newManager,
@@ -725,7 +526,7 @@ export class UserService {
   }
 
   // ----- ĐỔI MẬT KHẨU ----- //
-  async changePass(body: any, currentUser: string) {
+  async changePass(body: any, currentUser: string, actor: NguoiThaoTac) {
     const checkUser = await this.prisma.users.findFirst({
       where: { userId: body.userId },
     });
@@ -738,6 +539,16 @@ export class UserService {
         },
         HttpStatus.BAD_REQUEST,
       );
+    }
+
+    if (Number(actor.userId) === checkUser.userId) {
+      // Tự đổi thì phải nhập đúng mật khẩu đang dùng
+      const dung =
+        !checkUser.pass ||
+        (await bcrypt.compare(String(body.passCu ?? ''), checkUser.pass));
+      if (!dung) throw new BadRequestException('Mật khẩu hiện tại không đúng');
+    } else {
+      kiemTraVuotQuyen(actor, await tinhQuyenUser(checkUser.userId));
     }
 
     const passWord = bcrypt.hashSync(body.pass, 10);
@@ -765,7 +576,11 @@ export class UserService {
       },
     });
 
-    return { message: 'Thành công', data, date: new Date() };
+    return {
+      message: 'Thành công',
+      data: boThongTinMat(data),
+      date: new Date(),
+    };
   }
 
   // ----- TẠM NGƯNG USER ----- //
@@ -810,7 +625,11 @@ export class UserService {
       },
     });
 
-    return { message: 'Thành công', data, date: new Date() };
+    return {
+      message: 'Thành công',
+      data: boThongTinMat(data),
+      date: new Date(),
+    };
   }
 
   // ----- LẤY THÔNG TIN MỘT USER ----- //
@@ -840,13 +659,15 @@ export class UserService {
       },
     });
 
-    return { message: 'Thành công', content, date: new Date() };
+    return {
+      message: 'Thành công',
+      content: boThongTinMat(content),
+      date: new Date(),
+    };
   }
 
   // ----- EDIT THÔNG TIN 1 USER ----- //
   async editUserInfo(body: any, currentUser: string) {
-    console.log(body);
-
     const checkUser = await this.prisma.users.findFirst({
       where: {
         userId: body.userId,
@@ -932,7 +753,11 @@ export class UserService {
         },
       },
     });
-    return { message: 'Thành công', data, date: new Date() };
+    return {
+      message: 'Thành công',
+      data: boThongTinMat(data),
+      date: new Date(),
+    };
   }
 
   // ----- LẤY USER DOMAIN ----- //
@@ -945,11 +770,8 @@ export class UserService {
         const username = u.sAMAccountName || u.samaccountname;
 
         if (!username) {
-          console.log('❌ skip:', u);
           continue;
         }
-
-        // console.log('👉 SYNC:', username);
 
         await this.prisma.users.upsert({
           where: {
@@ -974,7 +796,7 @@ export class UserService {
         syncedTotal: synced,
       };
     } catch (error) {
-      console.log(error);
+      console.error(error);
       throw new Error('Lỗi sync LDAP');
     }
   }

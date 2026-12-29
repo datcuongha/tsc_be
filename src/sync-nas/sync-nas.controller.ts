@@ -1,12 +1,6 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Query,
-  Req,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Controller, Get, Post, Query, Req } from '@nestjs/common';
 import { SyncNasService } from './sync-nas.service';
+import { Permissions } from 'src/config/permissions';
 
 @Controller('api/sync-nas')
 export class SyncNasController {
@@ -14,38 +8,30 @@ export class SyncNasController {
 
   /**
    * Admin bấm đồng bộ quyền từ NAS về DB.
-   * TODO: gắn guard/mã quyền dành cho admin giống các API khác trong dự án.
    */
   @Post('sync')
+  @Permissions('PHAN_QUYEN_EDIT')
   sync() {
     return this.syncNasService.sync();
   }
 
   /** Người dùng xem các thư mục mình có quyền */
   @Get('thu-muc')
-  thuMucCuaToi(@Req() req: any) {
+  async thuMucCuaToi(@Req() req: any) {
     // Tên trường trong token có thể khác: console.log(req.user) để kiểm tra
-    const tenDangNhap = String(
-      req.user?.userName ?? req.user?.data?.userName ?? '',
-    ).trim();
-
-    if (!tenDangNhap) {
-      throw new UnauthorizedException('Không xác định được người dùng');
-    }
+    const tenDangNhap = await this.syncNasService.tenDangNhapCua(
+      Number(req.user?.userId),
+    );
 
     return this.syncNasService.layThuMuc(tenDangNhap);
   }
 
   /** Duyệt thư mục: không truyền duongDan thì bắt đầu từ NAS_ROOT */
   @Get('danh-sach')
-  danhSach(@Req() req: any, @Query('duongDan') duongDan?: string) {
-    const tenDangNhap = String(
-      req.user?.userName ?? req.user?.data?.userName ?? '',
-    ).trim();
-
-    if (!tenDangNhap) {
-      throw new UnauthorizedException('Không xác định được người dùng');
-    }
+  async danhSach(@Req() req: any, @Query('duongDan') duongDan?: string) {
+    const tenDangNhap = await this.syncNasService.tenDangNhapCua(
+      Number(req.user?.userId),
+    );
 
     return this.syncNasService.danhSach(tenDangNhap, duongDan);
   }

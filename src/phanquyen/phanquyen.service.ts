@@ -1,118 +1,3 @@
-// import { BadRequestException, Injectable } from '@nestjs/common';
-// import { PrismaClient } from '@prisma/client';
-
-// @Injectable()
-// export class PhanquyenService {
-//   prisma = new PrismaClient();
-
-//   // ----- LẤY THÔNG TIN PHÂN QUYỀN ----- //
-//   async getAllPq() {
-//     const content = await this.prisma.phanQuyen.findMany({
-//       where: {
-//         status: true,
-//       },
-//       orderBy: [
-//         {
-//           module: 'asc',
-//         },
-//         {
-//           name: 'asc',
-//         },
-//       ],
-//     });
-
-//     return {
-//       message: 'Thành công',
-//       content,
-//       date: new Date(),
-//     };
-//   }
-
-//   // ----- TẠO PHÂN QUYỀN ----- //
-//   async createPq(body: any) {
-//     const check = await this.prisma.phanQuyen.findFirst({
-//       where: {
-//         code: body.code,
-//       },
-//     });
-
-//     if (check) {
-//       throw new BadRequestException('Phân quyền này đã tồn tại');
-//     }
-
-//     const data = await this.prisma.phanQuyen.create({
-//       data: {
-//         code: body.code,
-//         name: body.name,
-//         module: body.module,
-//         status: Boolean(true),
-//         createDate: new Date(),
-//       },
-//     });
-
-//     return { message: 'Thành công', data, date: new Date() };
-//   }
-
-//   // Dán 2 hàm này BÊN TRONG class PhanquyenService (trước dấu } cuối cùng của class).
-
-//   // ----- ĐỒNG BỘ QUYỀN CHO 1 BÁO CÁO ----- //
-//   // Trả về mã quyền của báo cáo; chưa có dòng trong bảng phanQuyen thì tạo,
-//   // đã có thì cập nhật lại tên cho khớp tiêu đề báo cáo.
-//   async syncReportPermission(report: {
-//     id: number;
-//     title: string;
-//     permissionCode?: string | null;
-//   }) {
-//     const code = report.permissionCode || `REPORT_BI_${report.id}_VIEW`;
-//     const name = `Xem báo cáo: ${report.title}`;
-//     // Mỗi báo cáo là 1 dòng (module) riêng trong ma trận vai trò, chỉ có cột "Xem"
-//     const moduleName = `Báo cáo: ${report.title}`;
-
-//     const exist = await this.prisma.phanQuyen.findFirst({ where: { code } });
-
-//     if (exist) {
-//       await this.prisma.phanQuyen.update({
-//         where: { id: exist.id },
-//         data: { name, module: moduleName, status: true },
-//       });
-//     } else {
-//       await this.prisma.phanQuyen.create({
-//         data: {
-//           code,
-//           name,
-//           module: moduleName,
-//           status: true,
-//           createDate: new Date(),
-//         },
-//       });
-//     }
-
-//     return code;
-//   }
-
-//   // ----- BỔ SUNG QUYỀN CHO BÁO CÁO CŨ (chạy 1 lần) ----- //
-//   async syncAllReportPermissions(
-//     reports: { id: number; title: string; permissionCode?: string | null }[],
-//   ) {
-//     const codes: string[] = [];
-//     for (const r of reports) {
-//       codes.push(await this.syncReportPermission(r));
-//     }
-//     return { message: 'Thành công', total: codes.length, codes };
-//   }
-
-//   // ----- TẮT QUYỀN KHI BÁO CÁO BỊ XOÁ (xoá mềm) ----- //
-//   async disableReportPermission(report: {
-//     id: number;
-//     permissionCode?: string | null;
-//   }) {
-//     const code = report.permissionCode || `REPORT_BI_${report.id}_VIEW`;
-//     await this.prisma.phanQuyen.updateMany({
-//       where: { code },
-//       data: { status: false },
-//     });
-//   }
-// }
 import {
   BadRequestException,
   ForbiddenException,
@@ -390,6 +275,183 @@ export class PhanquyenService {
       bot,
       date: new Date(),
     };
+  }
+
+  // =====================================================================
+  // PHẠM VI XEM TÀI LIỆU: gán theo khối / bộ phận (chỉ xem) và "thư ký của ai"
+  // Phạm vi đọc từ DB ở mỗi request nên lưu xong có hiệu lực ngay, KHÔNG đăng xuất người dùng.
+  // =====================================================================
+
+  // ----- LẤY PHẠM VI XEM CỦA 1 NGƯỜI + DANH MỤC ĐỂ CHỌN ----- //
+  async getPhamViXem(
+    userId: number,
+    actor: { userId: number; permissions?: string[] },
+  ) {
+    await this.kiemTraNguoiThaoTac(actor, false);
+
+    const user = await this.prisma.users.findUnique({
+      where: { userId },
+      select: { userId: true, thuKyCuaId: true },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    const rows = await this.prisma.userPhamViXem.findMany({
+      where: { userId },
+      select: { maKhoi: true, boPhanId: true },
+    });
+
+    const [khoi, boPhan, nguoiDung] = await Promise.all([
+      this.prisma.khoi.findMany({
+        select: { maKhoi: true, tenKhoi: true },
+        orderBy: { tenKhoi: 'asc' },
+      }),
+      this.prisma.boPhan.findMany({
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.users.findMany({
+        where: { status: true, NOT: { userId } },
+        select: { userId: true, fullName: true, userName: true },
+        orderBy: { fullName: 'asc' },
+      }),
+    ]);
+
+    return {
+      message: 'Thành công',
+      content: {
+        khoi: rows.map((r) => r.maKhoi).filter((k): k is string => !!k),
+        boPhan: rows.map((r) => r.boPhanId).filter((b): b is number => !!b),
+        thuKyCuaId: user.thuKyCuaId ?? null,
+        danhMuc: { khoi, boPhan, nguoiDung },
+      },
+      date: new Date(),
+    };
+  }
+
+  // ----- LƯU PHẠM VI XEM CỦA 1 NGƯỜI ----- //
+  async luuPhamViXem(
+    body: {
+      userId: number;
+      khoi?: string[];
+      boPhan?: number[];
+      thuKyCuaId?: number | null;
+    },
+    actor: { userId: number; fullName?: string | null; permissions?: string[] },
+  ) {
+    await this.kiemTraNguoiThaoTac(actor, true);
+
+    const userId = Number(body?.userId);
+    if (!Number.isInteger(userId) || userId <= 0) {
+      throw new BadRequestException('Người dùng không hợp lệ');
+    }
+
+    const user = await this.prisma.users.findUnique({
+      where: { userId },
+      select: {
+        userId: true,
+        userName: true,
+        fullName: true,
+        thuKyCuaId: true,
+      },
+    });
+    if (!user) throw new NotFoundException('Người dùng không tồn tại');
+
+    // Khối
+    const khoi = [
+      ...new Set(
+        (Array.isArray(body.khoi) ? body.khoi : [])
+          .map((k) => String(k ?? '').trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (khoi.length) {
+      const co = await this.prisma.khoi.count({
+        where: { maKhoi: { in: khoi } },
+      });
+      if (co !== khoi.length)
+        throw new BadRequestException('Có khối không tồn tại');
+    }
+
+    // Bộ phận
+    const boPhan = [
+      ...new Set(
+        (Array.isArray(body.boPhan) ? body.boPhan : [])
+          .map((b) => Number(b))
+          .filter((b) => Number.isInteger(b) && b > 0),
+      ),
+    ];
+    if (boPhan.length) {
+      const co = await this.prisma.boPhan.count({
+        where: { id: { in: boPhan } },
+      });
+      if (co !== boPhan.length) {
+        throw new BadRequestException('Có bộ phận không tồn tại');
+      }
+    }
+
+    // Thư ký của ai (null = không phải thư ký)
+    const thuKyCuaId =
+      body.thuKyCuaId === null ||
+      body.thuKyCuaId === undefined ||
+      body.thuKyCuaId === ('' as any)
+        ? null
+        : Number(body.thuKyCuaId);
+
+    if (thuKyCuaId !== null) {
+      if (!Number.isInteger(thuKyCuaId) || thuKyCuaId <= 0) {
+        throw new BadRequestException('Người được hỗ trợ không hợp lệ');
+      }
+      if (thuKyCuaId === userId) {
+        throw new BadRequestException('Không thể làm thư ký của chính mình');
+      }
+      const sep = await this.prisma.users.findUnique({
+        where: { userId: thuKyCuaId },
+        select: { userId: true, thuKyCuaId: true },
+      });
+      if (!sep)
+        throw new BadRequestException('Người được hỗ trợ không tồn tại');
+      // Tránh vòng tròn: A là thư ký của B mà B lại là thư ký của A
+      if (sep.thuKyCuaId === userId) {
+        throw new BadRequestException(
+          'Hai người không thể làm thư ký của nhau',
+        );
+      }
+    }
+
+    const truoc = await this.prisma.userPhamViXem.findMany({
+      where: { userId },
+      select: { maKhoi: true, boPhanId: true },
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userPhamViXem.deleteMany({ where: { userId } });
+
+      const data = [
+        ...khoi.map((maKhoi) => ({ userId, maKhoi })),
+        ...boPhan.map((boPhanId) => ({ userId, boPhanId })),
+      ];
+      if (data.length) await tx.userPhamViXem.createMany({ data });
+
+      await tx.users.update({ where: { userId }, data: { thuKyCuaId } });
+    });
+
+    await this.prisma.history.create({
+      data: {
+        userEdit: actor.fullName ?? String(actor.userId),
+        module: 'PHÂN QUYỀN',
+        action: 'PHẠM VI XEM',
+        recordId: String(userId),
+        description: `Đặt phạm vi xem tài liệu của ${user.fullName || user.userName}`,
+        oldData: {
+          khoi: truoc.map((r) => r.maKhoi).filter(Boolean),
+          boPhan: truoc.map((r) => r.boPhanId).filter(Boolean),
+          thuKyCuaId: user.thuKyCuaId ?? null,
+        },
+        newData: { khoi, boPhan, thuKyCuaId },
+      },
+    });
+
+    return { message: 'Đã lưu phạm vi xem', date: new Date() };
   }
 
   // ----- ĐỒNG BỘ QUYỀN CHO 1 BÁO CÁO ----- //

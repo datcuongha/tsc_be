@@ -2,9 +2,9 @@ FROM node:20
 
 WORKDIR /usr/share/be
 
-COPY package.json .
+COPY package.json yarn.lock ./
 
-RUN yarn install
+RUN yarn install --frozen-lockfile
 
 COPY prisma ./prisma
 
@@ -14,7 +14,9 @@ RUN yarn prisma generate
 
 COPY . .
 
-CMD ["yarn", "start:dev"]
+RUN yarn build
+
+CMD ["yarn", "start:prod"]
 
 
 

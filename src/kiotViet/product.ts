@@ -316,23 +316,7 @@ export const saveProductsToDatabase = async (products: any[]) => {
               const currentPurchaseTax = purchaseTaxes[0] ?? null;
 
               // Xóa toàn bộ thuế mua cũ của sản phẩm
-              // await tx.dnhhKiotPurchaseTax.deleteMany({
-              //   where: {
-              //     kiotProductId,
-              //   },
-              // });
 
-              // // Tạo lại thuế mua hiện tại
-              // if (currentPurchaseTax) {
-              //   await tx.dnhhKiotPurchaseTax.create({
-              //     data: {
-              //       kiotProductId,
-              //       taxId: currentPurchaseTax.taxId,
-              //       name: currentPurchaseTax.name,
-              //       value: currentPurchaseTax.value,
-              //     },
-              //   });
-              // }
               if (currentPurchaseTax) {
                 await tx.dnhhKiotPurchaseTax.upsert({
                   where: {

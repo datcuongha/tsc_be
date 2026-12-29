@@ -9,6 +9,7 @@ import {
   ParseIntPipe,
 } from '@nestjs/common';
 import { VaitroService } from './vaitro.service';
+import { Permissions } from 'src/config/permissions';
 
 @Controller('api/vaitro')
 export class VaitroController {
@@ -21,18 +22,21 @@ export class VaitroController {
   }
   // ----- TẠO VAI TRÒ ----- //
   @Post('createRole')
+  @Permissions('ROLE_CREATE')
   createRole(@Body() body: any) {
     return this.vaitroService.createRole(body);
   }
 
   // ----- SỬA THÔNG TIN VAI TRÒ ----- //
   @Post('editRole')
+  @Permissions('ROLE_EDIT')
   editRole(@Body() body: any) {
     return this.vaitroService.editRole(body);
   }
 
   // ----- GÁN DANH SÁCH QUYỀN CHO VAI TRÒ----- //
   @Post('vaiTroPhanQuyen')
+  @Permissions('ROLE_EDIT')
   vaiTroPhanQuyen(@Body() body: { vaiTroId: number; phanQuyen: string[] }) {
     return this.vaitroService.vaiTroPhanQuyen(body);
   }

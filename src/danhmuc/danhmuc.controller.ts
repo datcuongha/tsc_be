@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
   Param,
@@ -12,6 +13,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { DanhmucService } from './danhmuc.service';
+import { Permissions } from 'src/config/permissions';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as XLSX from 'xlsx';
 import type { Response as ExpressResponse } from 'express';
@@ -66,11 +68,8 @@ export class DanhmucController {
   }
 
   // ----- LẤY API DANH MỤC HÀNG HOÁ KIOT ----- //
-  // @Get('syncDmhhKiot')
-  // syncDmhhKiot() {
-  //   return this.danhmucService.syncDmhhKiot();
-  // }
   @Get('syncDmhhKiot')
+  @Permissions('DMHH_API')
   syncDmhhKiot() {
     return this.danhmucService.startSyncDmhhKiot(); // đổi tên hàm
   }
@@ -80,14 +79,9 @@ export class DanhmucController {
     return this.danhmucService.getSyncStatusDmhhKiot();
   }
 
-  // ----- LẤY TOKEN KIOT ----- //
-  @Get('token')
-  getAccessTokenKiot() {
-    return this.danhmucService.getAccessTokenKiot();
-  }
-
   // ----- IMPORT DANH MỤC HÀNG HOÁ FAST ----- //
   @Post('importDmhh')
+  @Permissions('DMHH_IMPORT')
   @UseInterceptors(FileInterceptor('file'))
   async importDmhh(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
@@ -108,6 +102,7 @@ export class DanhmucController {
 
   // ----- IMPORT ĐỊNH MỨC ----- //
   @Post('importDinhMuc')
+  @Permissions('DMHH_IMPORT')
   @UseInterceptors(FileInterceptor('file'))
   async importDinhMuc(
     @UploadedFile() file: Express.Multer.File,
@@ -123,6 +118,7 @@ export class DanhmucController {
 
   // ----- IMPORT DANH MỤC MÃ PHÍ ----- //
   @Post('importDmmp')
+  @Permissions('DMMP_IMPORT')
   @UseInterceptors(FileInterceptor('file'))
   async importDmmp(@UploadedFile() file: Express.Multer.File, @Req() req: any) {
     if (!file) {
@@ -172,6 +168,7 @@ export class DanhmucController {
 
   // ----- IMPORT DANH MỤC NCC ----- //
   @Post('importDmncc')
+  @Permissions('DMNCC_IMPORT')
   @UseInterceptors(FileInterceptor('file'))
   async importDmncc(@UploadedFile() file: Express.Multer.File) {
     if (!file) {
@@ -194,5 +191,19 @@ export class DanhmucController {
   @Get('getDmhhByMaHang')
   async getDmhhByMaHang(@Query('maHang') maHang: string) {
     return this.danhmucService.getDmhhByMaHang(maHang);
+  }
+
+  @Get('dmHoSoDinhKem')
+  getDmHoSoDinhKem(
+    @Query('loaiVbId') loaiVbId?: string,
+    @Query('kemIds') kemIds?: string,
+  ) {
+    return this.danhmucService.getDmHoSoDinhKem(loaiVbId, kemIds);
+  }
+
+  // Người dùng gõ tên hồ sơ chưa có: body { name, loaiVbId }
+  @Post('themDmHoSoDinhKem')
+  themDmHoSoDinhKem(@Body() body: any) {
+    return this.danhmucService.themDmHoSoDinhKem(body);
   }
 }

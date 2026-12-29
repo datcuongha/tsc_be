@@ -687,14 +687,6 @@ export class DatHangService {
             },
           });
 
-          // console.log('CẬP NHẬT PHIẾU ĐẶT HÀNG DETAIL:', {
-          //   phieuId,
-          //   maHang: product.maHang,
-          //   field,
-          //   tongSoLuong: product.tongSoLuong,
-          //   updatedRows: updateResult.count,
-          // });
-
           if (updateResult.count === 0) {
             console.warn(
               `⚠️ Không tìm thấy mã ` +

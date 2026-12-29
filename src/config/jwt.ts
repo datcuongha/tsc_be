@@ -17,10 +17,6 @@ export const createRefToken = (data: object) => {
   });
 };
 
-// export const decodeToken = (token: string) => {
-//   return jwt.decode(token);
-// };
-
 export const checkToken = (token: string) => {
   return jwt.verify(token, JWT_SECRET);
 };

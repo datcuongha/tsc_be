@@ -57,7 +57,6 @@ export class BophanService {
 
   // ----- TẠO BỘ PHẬN ----- //
   async createBp(body: any, currentUser: string) {
-    console.log(currentUser);
 
     const checkBp = await this.prisma.boPhan.findFirst({
       where: { maBp: body.maBp },

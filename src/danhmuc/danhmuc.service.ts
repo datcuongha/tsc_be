@@ -117,15 +117,18 @@ export class DanhmucService {
 
   // ----- LẤY TOKEN KIOT ----- //
   async getAccessTokenKiot() {
+    const { KIOT_CLIENT_ID, KIOT_CLIENT_SECRET } = process.env;
+    if (!KIOT_CLIENT_ID || !KIOT_CLIENT_SECRET) {
+      throw new BadRequestException(
+        'Máy chủ chưa khai báo KIOT_CLIENT_ID / KIOT_CLIENT_SECRET trong .env',
+      );
+    }
+
     try {
       const params = new URLSearchParams();
       params.append('grant_type', 'client_credentials');
-      params.append('client_id', '33bce6de-32c6-47ad-b734-9e0573b3f474');
-      params.append(
-        'client_secret',
-        '4DB765D5BA7D02639828C3A7294900099B097CDE',
-      );
-      // params.append("Retailer","benthanhtsc")
+      params.append('client_id', KIOT_CLIENT_ID);
+      params.append('client_secret', KIOT_CLIENT_SECRET);
 
       const response = await axios.post(
         'https://id.kiotviet.vn/connect/token',
@@ -311,11 +314,6 @@ export class DanhmucService {
     }
 
     console.log(`Đã tải VAT của ${vatMap.size} mã hàng Kiot`);
-
-    console.log('Kiểm tra VAT THP056490608:', {
-      exists: vatMap.has('THP056490608'),
-      vat: vatMap.get('THP056490608'),
-    });
 
     // ==========================================
     // 3. XỬ LÝ FILE THEO TỪNG CHUNK
@@ -795,5 +793,87 @@ export class DanhmucService {
       content,
       date: new Date(),
     };
+  }
+
+  // ----- HỒ SƠ ĐÍNH KÈM THEO LOẠI VĂN BẢN ----- //
+  // → dán vào class DanhmucService (src/danhmuc/danhmuc.service.ts)
+  // Cần: BadRequestException từ '@nestjs/common' và this.prisma (đã có sẵn trong service)
+
+  // Danh sách hồ sơ đính kèm của một loại văn bản = hồ sơ của loại đó + hồ sơ dùng chung (dmLoaiVbId NULL).
+  // kemIds: các id đang gắn vào văn bản (form sửa) luôn có trong kết quả, kể cả đã ngưng hoặc thuộc loại khác.
+  async getDmHoSoDinhKem(loaiVbRaw?: any, kemIdsRaw?: any) {
+    const loaiVbId = Number(loaiVbRaw);
+    const coLoai = Number.isInteger(loaiVbId) && loaiVbId > 0;
+
+    const kemIds = String(kemIdsRaw ?? '')
+      .split(',')
+      .map((x) => Number(x))
+      .filter((n) => Number.isInteger(n) && n > 0);
+
+    const dieuKien: any[] = [
+      {
+        status: true,
+        OR: coLoai
+          ? [{ dmLoaiVbId: loaiVbId }, { dmLoaiVbId: null }]
+          : [{ dmLoaiVbId: null }],
+      },
+    ];
+    if (kemIds.length > 0) dieuKien.push({ id: { in: kemIds } });
+
+    const data = await this.prisma.dmHoSoDinhKem.findMany({
+      where: { OR: dieuKien },
+      select: { id: true, name: true, status: true, dmLoaiVbId: true },
+      orderBy: { id: 'asc' },
+    });
+
+    return { message: 'Thành công', content: data };
+  }
+
+  // Người dùng gõ tên hồ sơ chưa có -> lưu luôn vào loại văn bản đang chọn.
+  // Trùng tên (trong loại đó hoặc dùng chung) thì dùng lại, không tạo thêm.
+  async themDmHoSoDinhKem(body: any) {
+    const name = String(body?.name ?? '')
+      .trim()
+      .replace(/\s+/g, ' ');
+    const loaiVbId = Number(body?.loaiVbId);
+
+    if (!name) throw new BadRequestException('Tên hồ sơ không được để trống');
+    if (name.length > 255) throw new BadRequestException('Tên hồ sơ quá dài');
+    if (!Number.isInteger(loaiVbId) || loaiVbId <= 0) {
+      throw new BadRequestException('Vui lòng chọn loại văn bản trước');
+    }
+
+    // MySQL mặc định không phân biệt hoa/thường nên "hoá đơn" và "Hoá đơn" là một
+    const daCo = await this.prisma.dmHoSoDinhKem.findFirst({
+      where: { name, OR: [{ dmLoaiVbId: loaiVbId }, { dmLoaiVbId: null }] },
+      select: { id: true, name: true, status: true },
+    });
+
+    if (daCo) {
+      if (!daCo.status) {
+        await this.prisma.dmHoSoDinhKem.update({
+          where: { id: daCo.id },
+          data: { status: true },
+        });
+      }
+      return {
+        message: 'Đã có sẵn',
+        content: { id: daCo.id, name: daCo.name, daCo: true },
+      };
+    }
+
+    try {
+      const moi = await this.prisma.dmHoSoDinhKem.create({
+        data: { name, status: true, dmLoaiVbId: loaiVbId },
+        select: { id: true, name: true },
+      });
+      return { message: 'Đã thêm', content: { ...moi, daCo: false } };
+    } catch (e: any) {
+      // P2003: loại văn bản không tồn tại (vi phạm khoá ngoại)
+      if (e?.code === 'P2003') {
+        throw new BadRequestException('Loại văn bản không tồn tại');
+      }
+      throw e;
+    }
   }
 }

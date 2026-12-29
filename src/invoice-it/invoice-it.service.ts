@@ -1,9 +1,549 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { tinhQuyenUser } from '../config/quyen';
+import { layPhamViBoPhan } from '../phanquyen/quyen-bo-phan';
+
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { XMLParser } from 'fast-xml-parser';
 
 @Injectable()
 export class InvoiceItService {
   prisma = new PrismaClient();
+
+  // Người dùng phải thuộc bộ phận (bảng khoiBpUser), giống module số hoá
+  private async assertBoPhan(userId: number, boPhanId?: number | null) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new UnauthorizedException('Không xác định được người dùng');
+    }
+    if ((await layPhamViBoPhan(uid)).quanLyTatCa) return;
+    const ok = boPhanId
+      ? await this.prisma.khoiBpUser.count({ where: { userId: uid, boPhanId } })
+      : 0;
+    if (!ok) throw new ForbiddenException('Bạn không có quyền với bộ phận này');
+  }
+
+  // Lấy thông tin người dùng từ DB (không tin dữ liệu FE gửi)
+  private async layNguoiDung(userId: number) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new UnauthorizedException('Không xác định được người dùng');
+    }
+    const u = await this.prisma.users.findUnique({
+      where: { userId: uid },
+      select: { userName: true, fullName: true },
+    });
+    if (!u) throw new UnauthorizedException('Không tìm thấy người dùng');
+    return {
+      userName: String(u.userName ?? '').trim(),
+      fullName: String(u.fullName ?? '').trim(),
+    };
+  }
+
+  private docXmlHoaDon(buffer: Buffer) {
+    const parser = new XMLParser({
+      ignoreAttributes: true,
+      parseTagValue: false, // giữ mọi giá trị là chuỗi (số hoá đơn "0000123" không mất số 0)
+      trimValues: true,
+      processEntities: false,
+    });
+
+    let r: any;
+    try {
+      r = parser.parse(buffer.toString('utf8'));
+    } catch {
+      throw new BadRequestException('File không phải XML hợp lệ');
+    }
+
+    // Có hoá đơn nằm trong lớp bọc TDiep/DLieu
+    const hd = r?.HDon ?? r?.TDiep?.DLieu?.HDon;
+    const dl = hd?.DLHDon;
+    if (!dl)
+      throw new BadRequestException(
+        'Không phải XML hoá đơn (thiếu HDon/DLHDon)',
+      );
+
+    const tt = dl.TTChung ?? {};
+    const nb = dl.NDHDon?.NBan ?? {};
+    const tToan = dl.NDHDon?.TToan ?? {};
+    const hhRaw = dl.NDHDon?.DSHHDVu?.HHDVu;
+    const hhList: any[] = hhRaw ? (Array.isArray(hhRaw) ? hhRaw : [hhRaw]) : [];
+
+    const s = (v: any, max = 255) => {
+      const t = v == null || typeof v === 'object' ? '' : String(v).trim();
+      return t ? t.slice(0, max) : null;
+    };
+    const n = (v: any): string | null => {
+      const t = s(v);
+      if (!t) return null;
+      const x = Number(t.replace(/,/g, ''));
+      return Number.isFinite(x) ? String(x) : null;
+    };
+
+    const soHd = s(tt.SHDon, 50);
+    if (!soHd) throw new BadRequestException('Thiếu số hoá đơn (SHDon)');
+
+    let ngayHd: Date | null = null;
+    const nl = s(tt.NLap, 10);
+    if (nl) {
+      // Cột chỉ có ngày (@db.Date) lưu theo UTC: dùng +07:00 sẽ bị lùi 1 ngày
+      const d = new Date(`${nl}T00:00:00.000Z`);
+      if (Number.isNaN(d.getTime()))
+        throw new BadRequestException(`Ngày lập không hợp lệ: ${nl}`);
+      ngayHd = d;
+    }
+
+    return {
+      soHd,
+      kyHieu: s(tt.KHHDon, 50),
+      ngayHd,
+      tenNcc: s(nb.Ten, 500),
+      mst: s(nb.MST, 30),
+      diaChi: s(nb.DChi, 500),
+      sdt: s(nb.SDThoai, 50),
+      email: s(nb.DCTDTu, 200),
+      stk: s(nb.STKNHang, 50),
+      nganHang: s(nb.TNHang, 200),
+      tongTienChuaThue: n(tToan.TgTCThue),
+      tienThue: n(tToan.TgTThue),
+      tongTien: n(tToan.TgTTTBSo),
+      tienBangChu: s(tToan.TgTTTBChu, 500),
+      hang: hhList.map((h, i) => ({
+        stt: Number.isInteger(Number(h.STT)) ? Number(h.STT) : i + 1,
+        ten: s(h.THHDVu, 500),
+        donVi: s(h.DVTinh, 50),
+        soLuong: n(h.SLuong),
+        donGia: n(h.DGia),
+        thanhTien: n(h.ThTien),
+        thueSuat: s(h.TSuat, 20),
+      })),
+    };
+  }
+
+  // Cùng NCC + ký hiệu + số hoá đơn đã nhập (ở bất kỳ phiếu nào)
+  private timHoaDonTrung(hd: {
+    soHd: string;
+    kyHieu: string | null;
+    mst: string | null;
+  }) {
+    return this.prisma.soHoaHoaDon.findFirst({
+      where: { soHd: hd.soHd, kyHieu: hd.kyHieu, mst: hd.mst },
+      select: { id: true, dataSoHoaId: true },
+    });
+  }
+
+  // ----- CÁC HOÁ ĐƠN XML CỦA MỘT PHIẾU ĐỀ XUẤT ----- //
+  async getXmlSoHoa(dataSoHoaId: number, userId: number) {
+    const phieu = await this.prisma.dataSoHoa.findUnique({
+      where: { id: dataSoHoaId },
+      select: { boPhanId: true },
+    });
+    if (!phieu) throw new BadRequestException('Phiếu đề xuất không tồn tại');
+
+    // Ai xem được phiếu thì xem được hoá đơn (giống getAllSoHoa)
+    const pv = await layPhamViBoPhan(userId);
+    if (
+      !pv.xemTatCa &&
+      !(phieu.boPhanId && pv.boPhanThay.includes(Number(phieu.boPhanId)))
+    ) {
+      throw new ForbiddenException('Bạn không có quyền với bộ phận này');
+    }
+
+    const content = await this.prisma.soHoaHoaDon.findMany({
+      where: { dataSoHoaId },
+      select: {
+        id: true,
+        soHd: true,
+        kyHieu: true,
+        tenNcc: true,
+        mst: true,
+        tongTien: true,
+        ptThanhToan: true,
+        stk: true,
+        nganHang: true,
+        tenFile: true,
+      },
+      orderBy: { id: 'asc' },
+    });
+    return { message: 'Thành công', content };
+  }
+
+  // ----- BÁO CÁO CHI PHÍ: hoá đơn XML của các phiếu đề xuất ----- //
+  async getBaoCaoChiPhi(userId: number) {
+    // Chỉ các bộ phận người dùng được xem (giống getAllSoHoa)
+    const pv = await layPhamViBoPhan(userId);
+    const rows = await this.prisma.soHoaHoaDon.findMany({
+      where: pv.xemTatCa
+        ? {}
+        : { dataSoHoa: { boPhanId: { in: pv.boPhanThay } } },
+      select: {
+        id: true,
+        soHd: true,
+        kyHieu: true,
+        ngayHd: true,
+        tenNcc: true,
+        mst: true,
+        tongTienChuaThue: true,
+        tienThue: true,
+        tongTien: true,
+        ptThanhToan: true,
+        dataSoHoaId: true,
+        dataSoHoa: {
+          select: {
+            noiDung: true,
+            boPhan: { select: { id: true, name: true } },
+            dmMaPhi: { select: { maPhi: true, name: true } },
+          },
+        },
+      },
+      orderBy: [{ ngayHd: 'desc' }, { id: 'desc' }],
+    });
+
+    const content = rows.map(({ dataSoHoa: p, ...r }) => ({
+      ...r,
+      ngayHd: r.ngayHd ? r.ngayHd.toISOString().slice(0, 10) : '',
+      tongTienChuaThue:
+        r.tongTienChuaThue == null ? null : Number(r.tongTienChuaThue),
+      tienThue: Number(r.tienThue ?? 0),
+      tongTien: Number(r.tongTien ?? 0),
+      noiDung: p.noiDung ?? '',
+      boPhanId: p.boPhan?.id ?? null,
+      boPhan: p.boPhan?.name ?? '',
+      maPhiSo: p.dmMaPhi?.maPhi ?? null,
+      maPhi: [p.dmMaPhi?.maPhi, p.dmMaPhi?.name].filter(Boolean).join(' - '),
+    }));
+    return { message: 'Thành công', content };
+  }
+
+  // ----- ĐỊNH MỨC CHI PHÍ THEO NĂM CỦA TỪNG MÃ PHÍ ----- //
+  // Quyền riêng để nhập định mức; người quản lý mọi bộ phận cũng sửa được
+  private async duocSuaDinhMuc(userId: number, quanLyTatCa: boolean) {
+    if (quanLyTatCa) return true;
+    const quyen = await tinhQuyenUser(userId);
+    return quyen.some(
+      (c) => c.trim().toUpperCase() === 'DINH_MUC_CHI_PHI_EDIT',
+    );
+  }
+
+  private kiemTraNam(v: any): number {
+    const nam = Number(v);
+    if (!Number.isInteger(nam) || nam < 2000 || nam > 2100) {
+      throw new BadRequestException('Năm không hợp lệ');
+    }
+    return nam;
+  }
+
+  async getDinhMucChiPhi(namGui: any, userId: number) {
+    const nam = this.kiemTraNam(namGui);
+    const [pv, dsMaPhi, dinhMuc, namDaNhap] = await Promise.all([
+      layPhamViBoPhan(userId),
+      this.prisma.dmMaPhi.findMany({
+        where: { maPhi: { not: null } },
+        select: { maPhi: true, name: true, status: true },
+        orderBy: { maPhi: 'asc' },
+      }),
+      this.prisma.dinhMucChiPhi.findMany({ where: { nam } }),
+      this.prisma.dinhMucChiPhi.findMany({
+        distinct: ['nam'],
+        select: { nam: true },
+      }),
+    ]);
+    const map = new Map(dinhMuc.map((d) => [d.maPhi, Number(d.soTien)]));
+
+    return {
+      message: 'Thành công',
+      content: {
+        duocSua: await this.duocSuaDinhMuc(userId, pv.quanLyTatCa),
+        xemTatCa: pv.xemTatCa,
+        cacNam: namDaNhap.map((x) => x.nam), // các năm đã có định mức
+        ds: dsMaPhi.map((m) => ({
+          maPhi: m.maPhi!,
+          name: m.name ?? '',
+          status: !!m.status,
+          soTien: map.get(m.maPhi!) ?? 0,
+        })),
+      },
+    };
+  }
+
+  // body: { nam, ds: [{ maPhi, soTien }] }; soTien = 0 là bỏ định mức
+  async luuDinhMucChiPhi(body: any, userId: number) {
+    const nam = this.kiemTraNam(body?.nam);
+    const { quanLyTatCa } = await layPhamViBoPhan(userId);
+    if (!(await this.duocSuaDinhMuc(userId, quanLyTatCa))) {
+      throw new ForbiddenException('Bạn không có quyền sửa định mức');
+    }
+
+    const ds: { maPhi: number; soTien: number }[] = (
+      Array.isArray(body?.ds) ? body.ds : []
+    ).map((x: any) => ({ maPhi: Number(x?.maPhi), soTien: Number(x?.soTien) }));
+    if (
+      !ds.length ||
+      ds.some(
+        (x) =>
+          !Number.isInteger(x.maPhi) ||
+          !Number.isFinite(x.soTien) ||
+          x.soTien < 0 ||
+          x.soTien > 1e15,
+      )
+    ) {
+      throw new BadRequestException('Định mức không hợp lệ');
+    }
+    const maPhis = [...new Set(ds.map((x) => x.maPhi))];
+    const co = await this.prisma.dmMaPhi.count({
+      where: { maPhi: { in: maPhis } },
+    });
+    if (co !== maPhis.length) {
+      throw new BadRequestException('Có mã phí không tồn tại');
+    }
+    const nguoi = await this.layNguoiDung(userId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const cu = await tx.dinhMucChiPhi.findMany({
+        where: { nam, maPhi: { in: maPhis } },
+        select: { maPhi: true, soTien: true },
+      });
+      for (const { maPhi, soTien } of ds) {
+        if (soTien === 0) {
+          await tx.dinhMucChiPhi.deleteMany({ where: { maPhi, nam } });
+        } else {
+          await tx.dinhMucChiPhi.upsert({
+            where: { maPhi_nam: { maPhi, nam } },
+            create: { maPhi, nam, soTien },
+            update: { soTien, modifiedDate: new Date() },
+          });
+        }
+      }
+      await tx.history.create({
+        data: {
+          userEdit: nguoi.fullName || nguoi.userName,
+          module: 'BÁO CÁO CHI PHÍ',
+          action: 'SỬA ĐỊNH MỨC',
+          recordId: String(nam),
+          description: `Sửa định mức chi phí năm ${nam} của ${maPhis.length} mã phí`,
+          oldData: cu.map((x) => ({ maPhi: x.maPhi, soTien: Number(x.soTien) })),
+          newData: ds,
+        },
+      });
+    });
+    return { message: 'Đã lưu định mức' };
+  }
+
+  // ----- XOÁ HOÁ ĐƠN XML KHỎI PHIẾU ĐỀ XUẤT ----- //
+  async xoaXmlSoHoa(body: any, userId: number) {
+    const dataSoHoaId = Number(body?.dataSoHoaId);
+    const ids: number[] = Array.isArray(body?.ids) ? body.ids.map(Number) : [];
+    if (!Number.isInteger(dataSoHoaId) || dataSoHoaId <= 0) {
+      throw new BadRequestException('Thiếu phiếu đề xuất');
+    }
+    if (!ids.length || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      throw new BadRequestException('Hoá đơn cần xoá không hợp lệ');
+    }
+
+    const phieu = await this.prisma.dataSoHoa.findUnique({
+      where: { id: dataSoHoaId },
+      select: { boPhanId: true },
+    });
+    if (!phieu) throw new BadRequestException('Phiếu đề xuất không tồn tại');
+    await this.assertBoPhan(userId, phieu.boPhanId);
+    const nguoi = await this.layNguoiDung(userId);
+
+    const content = await this.prisma.$transaction(async (tx) => {
+      // Chỉ xoá hoá đơn thuộc đúng phiếu này
+      const where = { id: { in: ids }, dataSoHoaId };
+      const cu = await tx.soHoaHoaDon.findMany({ where });
+      if (!cu.length) return { daXoa: 0 };
+
+      // Dòng hàng của hoá đơn tự xoá theo (onDelete: Cascade)
+      await tx.soHoaHoaDon.deleteMany({ where });
+      for (const hd of cu) {
+        await tx.history.create({
+          data: {
+            userEdit: nguoi.fullName || nguoi.userName,
+            module: 'SỐ HOÁ',
+            action: 'XOÁ HOÁ ĐƠN XML',
+            recordId: String(dataSoHoaId),
+            description: `Xoá hoá đơn ${hd.kyHieu ?? ''} ${hd.soHd} (${hd.tenFile ?? ''}) khỏi phiếu đề xuất`,
+            oldData: {
+              soHd: hd.soHd,
+              kyHieu: hd.kyHieu,
+              mst: hd.mst,
+              tongTien: hd.tongTien?.toString() ?? null,
+            },
+          },
+        });
+      }
+      return { daXoa: cu.length };
+    });
+    return { message: 'Thành công', content };
+  }
+
+  // ----- KIỂM TRA TRƯỚC CÁC FILE XML (chỉ đọc, không lưu gì) ----- //
+  // Kết quả trả về theo đúng thứ tự file gửi lên
+  async kiemTraXmlSoHoa(files: Express.Multer.File[]) {
+    if (!files?.length) throw new BadRequestException('Chưa chọn file XML');
+
+    const content: {
+      status: 'moi' | 'daNhap' | 'loi';
+      phieuId?: number;
+      hoaDonId?: number;
+      message?: string;
+    }[] = [];
+
+    for (const f of files) {
+      let hd: ReturnType<InvoiceItService['docXmlHoaDon']>;
+      try {
+        hd = this.docXmlHoaDon(f.buffer);
+      } catch (e: any) {
+        content.push({
+          status: 'loi',
+          message: String(e?.message ?? 'Không đọc được XML'),
+        });
+        continue;
+      }
+      const trung = await this.timHoaDonTrung(hd);
+      content.push(
+        trung
+          ? {
+              status: 'daNhap',
+              phieuId: trung.dataSoHoaId,
+              hoaDonId: trung.id,
+            }
+          : { status: 'moi' },
+      );
+    }
+
+    return { message: 'Thành công', content };
+  }
+
+  // ----- THÊM NHIỀU HOÁ ĐƠN XML VÀO MỘT PHIẾU ĐỀ XUẤT CÓ SẴN ----- //
+  // Một phiếu đề xuất có nhiều hoá đơn: mỗi file XML = 1 dòng soHoaHoaDon của phiếu đó
+  async importXmlSoHoa(
+    files: Express.Multer.File[],
+    body: any,
+    userId: number,
+  ) {
+    if (!files?.length) throw new BadRequestException('Chưa chọn file XML');
+    if (files.length > 50)
+      throw new BadRequestException('Tối đa 50 file mỗi lần');
+
+    const dataSoHoaId = Number(body.dataSoHoaId);
+    if (!Number.isInteger(dataSoHoaId) || dataSoHoaId <= 0) {
+      throw new BadRequestException('Thiếu phiếu đề xuất');
+    }
+
+    const phieu = await this.prisma.dataSoHoa.findUnique({
+      where: { id: dataSoHoaId },
+      select: { dmLoaiVbId: true, boPhan: { select: { id: true } } },
+    });
+    if (!phieu) throw new BadRequestException('Phiếu đề xuất không tồn tại');
+    if (Number(phieu.dmLoaiVbId) !== 3) {
+      throw new BadRequestException('Chỉ phiếu đề xuất mới có hoá đơn XML');
+    }
+    // Người dùng phải thuộc bộ phận của phiếu
+    await this.assertBoPhan(userId, phieu.boPhan?.id);
+
+    const ptThanhToan = ['tm', 'ck'].includes(String(body.ptThanhToan))
+      ? String(body.ptThanhToan)
+      : null;
+    const nguoi = await this.layNguoiDung(userId);
+
+    const ketQua: {
+      file: string;
+      status: 'ok' | 'trung' | 'loi';
+      message: string;
+    }[] = [];
+
+    for (const f of files) {
+      const tenFile = Buffer.from(f.originalname, 'latin1').toString('utf8');
+      try {
+        if (!/\.xml$/i.test(tenFile))
+          throw new BadRequestException('Không phải file .xml');
+        const hd = this.docXmlHoaDon(f.buffer);
+
+        // Cùng NCC + ký hiệu + số hoá đơn đã nhập (ở phiếu này hoặc phiếu khác) thì bỏ qua
+        const trung = await this.timHoaDonTrung(hd);
+        if (trung) {
+          ketQua.push({
+            file: tenFile,
+            status: 'trung',
+            message: `Hoá đơn ${hd.kyHieu ?? ''} ${hd.soHd} đã nhập ở phiếu #${trung.dataSoHoaId}`,
+          });
+          continue;
+        }
+
+        await this.prisma.$transaction(async (tx) => {
+          const { hang, ...head } = hd;
+          const hoaDon = await tx.soHoaHoaDon.create({
+            data: {
+              ...head,
+              dataSoHoaId,
+              ptThanhToan,
+              tenFile: tenFile.slice(0, 255),
+            },
+            select: { id: true },
+          });
+          if (hang.length) {
+            await tx.soHoaHoaDonHang.createMany({
+              data: hang.map((h) => ({ ...h, hoaDonId: hoaDon.id })),
+            });
+          }
+
+          await tx.history.create({
+            data: {
+              userEdit: nguoi.fullName || nguoi.userName,
+              module: 'SỐ HOÁ',
+              action: 'THÊM HOÁ ĐƠN XML',
+              recordId: String(dataSoHoaId),
+              description: `Thêm hoá đơn ${hd.kyHieu ?? ''} ${hd.soHd} (${tenFile}) vào phiếu đề xuất`,
+              newData: {
+                soHd: hd.soHd,
+                kyHieu: hd.kyHieu,
+                mst: hd.mst,
+                tongTien: hd.tongTien,
+              },
+            },
+          });
+        });
+
+        ketQua.push({
+          file: tenFile,
+          status: 'ok',
+          message: 'Đã thêm hoá đơn',
+        });
+      } catch (e: any) {
+        // P2002 = trùng khoá unique (hai người nhập cùng lúc)
+        const message =
+          e?.code === 'P2002'
+            ? 'Hoá đơn này đã được nhập'
+            : (e?.response?.message ?? e?.message ?? 'Lỗi không xác định');
+        ketQua.push({
+          file: tenFile,
+          status: e?.code === 'P2002' ? 'trung' : 'loi',
+          message: Array.isArray(message)
+            ? message.join(', ')
+            : String(message),
+        });
+      }
+    }
+
+    return {
+      message: 'Hoàn tất',
+      content: {
+        tong: ketQua.length,
+        thanhCong: ketQua.filter((x) => x.status === 'ok').length,
+        trung: ketQua.filter((x) => x.status === 'trung').length,
+        loi: ketQua.filter((x) => x.status === 'loi').length,
+        ketQua,
+      },
+    };
+  }
 
   // ----- LẤY THÔNG TIN HÓA ĐƠN ----- //
   async getDataXml() {
@@ -20,7 +560,6 @@ export class InvoiceItService {
 
   // ----- IMPORT XML ----- //
   async importXml(body: any) {
-    console.log(body);
     try {
       return this.prisma.$transaction(async (tx) => {
         const checkInv = await tx.invoiceIt.findFirst({
@@ -377,17 +916,13 @@ export class InvoiceItService {
       },
     });
   }
-  // async uploadScan(id: number, file: Express.Multer.File) {
-  //   const filePath = path.join('/filescan', file.originalname);
 
-  //   fs.writeFileSync(filePath, file.buffer);
-
-  //   return this.prisma.invoiceIt.update({
-  //     where: { id: Number(id) },
-  //     data: {
-  //       file: file.originalname,
-  //       modifiedDate: new Date(),
-  //     },
-  //   });
-  // }
+  async tenFileScan(id: number): Promise<string> {
+    const hd = await this.prisma.invoiceIt.findUnique({
+      where: { id },
+      select: { file: true },
+    });
+    if (!hd?.file) throw new BadRequestException('Hoá đơn chưa có file scan');
+    return hd.file;
+  }
 }

@@ -11,6 +11,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { DatHangService } from './dat-hang.service';
+import { Permissions } from 'src/config/permissions';
 
 @Controller('api/dat-hang')
 export class DatHangController {
@@ -52,6 +53,7 @@ export class DatHangController {
 
   // ----- CẬP NHẬP THÔNG TIN ĐƠN ĐỀ XUẤT ----- //
   @Post('editDonDeXuat')
+  @Permissions('DAT_HANG_PIVOT')
   editDonDeXuat(@Body() body: any, @Req() req: any) {
     const currentUser = req.user.fullName;
     return this.datHangService.editDonDeXuat(body, currentUser);
@@ -75,13 +77,16 @@ export class DatHangController {
 
   // ----- CẬP NHẬT THÔNG TIN TM DUYỆT SỐ LƯỢNG ----- //
   @Post('editDatHangTM')
+  @Permissions('DAT_HANG_PIVOT')
   editDatHangTM(@Body() body: any, @Req() req: any) {
     const currentUser = req.user.fullName;
     return this.datHangService.editDatHangTM(body, currentUser);
   }
 
   // ----- CẬP NHẬT THỜI GIAN GIAO HÀNG ----- //
+  // Màn hình In đặt hàng tự lưu thời hạn khi in
   @Patch(':id/thoiGianGiaoHang')
+  @Permissions('IN_DAT_HANG_VIEW')
   updateThoiHan(
     @Param('id') id: number,
     @Body() body: { thoiGianGiaoHang: string },
