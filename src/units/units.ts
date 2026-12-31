@@ -15,4 +15,4 @@ const LOCAL_API = 'http://localhost:8000';
 const SERVER_API = 'http://10.1.48.35:8000';
 
 // Ưu tiên biến môi trường PIVOT_URL trong .env, không có thì dùng SERVER_API
-export const API_URL = process.env.PIVOT_URL?.trim() || LOCAL_API;
+export const API_URL = process.env.PIVOT_URL?.trim() || SERVER_API;

@@ -574,7 +574,14 @@ export class DanhmucService {
         item['Mã nhà cung cấp'].toString().trim() !== '',
     );
 
+    if (!data.length) {
+      throw new BadRequestException(
+        'File không có dòng nào có cột "Mã nhà cung cấp"',
+      );
+    }
+
     const chunkSize = 100;
+    const maLoi: string[] = [];
 
     for (let i = 0; i < data.length; i += chunkSize) {
       const chunk = data.slice(i, i + chunkSize);
@@ -618,6 +625,7 @@ export class DanhmucService {
               },
             });
           } catch (error: any) {
+            maLoi.push(String(item['Mã nhà cung cấp']).trim());
             console.error(
               `Lỗi NCC ${item['Mã nhà cung cấp']}`,
               error?.message || error,
@@ -631,10 +639,16 @@ export class DanhmucService {
       );
     }
 
+    const successCount = data.length - maLoi.length;
+
     return {
-      success: true,
+      success: maLoi.length === 0,
       total: data.length,
-      message: 'Import nhà cung cấp thành công',
+      successCount,
+      errorCount: maLoi.length,
+      message: maLoi.length
+        ? `Đã lưu ${successCount}/${data.length} nhà cung cấp. Mã bị lỗi: ${maLoi.slice(0, 5).join(', ')}${maLoi.length > 5 ? '...' : ''}`
+        : `Import thành công ${successCount} nhà cung cấp`,
     };
   }
 
